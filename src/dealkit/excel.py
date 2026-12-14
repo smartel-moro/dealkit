@@ -15,8 +15,9 @@ Layout of the ``Comps`` sheet::
 Every derived number (market cap, net debt, EV, EBITDA, the multiples, growth,
 margin, the summary statistics) is a live Excel formula pointing at the input
 cells, so a reviewer can trace and override anything. Inputs are blue, formulas
-black, missing inputs red ``n/a`` with a cell comment saying which tags were
-tried.
+black. Only flagged inputs carry a cell comment: fallback figures explain the
+substitution, missing ones are red ``n/a`` listing the tags tried. Everything
+else is documented in the Sources tab, not in triangles.
 """
 from __future__ import annotations
 
@@ -163,9 +164,11 @@ def _write_company_row(ws, row: int, company: CompanyData, is_target: bool) -> N
                 cell.value = fig.value / col.scale
                 cell.font = _font(BLUE, bold=is_target)
                 cell.number_format = col.fmt
-                if fig.status == "fallback" or fig.note:
+                if fig.status == "fallback":
+                    # Only flagged cells get a comment, so a red triangle means
+                    # "check this". Provenance for every figure is in Sources.
                     cell.comment = Comment(
-                        f"{fig.label} [{fig.status}] tag: {fig.tag}\n{fig.method}\n{fig.note}".strip(),
+                        f"{fig.label} [fallback] tag: {fig.tag}\n{fig.method}\n{fig.note}".strip(),
                         "dealkit")
         else:  # formula
             cell.value = _formula(col, row)

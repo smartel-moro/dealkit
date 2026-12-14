@@ -14,12 +14,15 @@ def fig(metric, label, value, unit="USD", tag="SomeTag", status="ok", note=""):
                   filed=[date(2025, 10, 29)], accns=["0001-25-000001"], status=status, note=note)
 
 
-def company(ticker, name, *, da=100.0, debt=1_000.0, cik=123):
+def company(ticker, name, *, da=100.0, debt=1_000.0, cik=123, da_fallback=False):
     figures = {
         "revenue": fig("revenue", "Revenue", 2_000e6),
         "prior_revenue": fig("prior_revenue", "Revenue (prior-year LTM)", 1_600e6),
         "operating_income": fig("operating_income", "EBIT", 500e6),
         "depreciation_amortization": (
+            fig("depreciation_amortization", "D&A", da * 1e6, tag="Depreciation + AmortizationOfIntangibleAssets",
+                status="fallback", note="no combined D&A tag; built as depreciation + amortization of intangibles")
+            if da_fallback else
             fig("depreciation_amortization", "D&A", da * 1e6) if da is not None
             else Figure("depreciation_amortization", "D&A", None, "USD", status="missing",
                         note="no data for tags: DepreciationDepletionAndAmortization, Depreciation")
@@ -39,7 +42,7 @@ def company(ticker, name, *, da=100.0, debt=1_000.0, cik=123):
 @pytest.fixture
 def workbook(tmp_path):
     target = company("TGT", "Target Corp")
-    peers = [company("PA", "Peer A"), company("PB", "Peer B", da=None)]
+    peers = [company("PA", "Peer A", da_fallback=True), company("PB", "Peer B", da=None)]
     path = tmp_path / "comps.xlsx"
     write_comps_workbook(target, peers, path, source_rows={"TGT": [], "PA": [], "PB": []})
     return load_workbook(path)
@@ -138,3 +141,18 @@ def test_workbook_default_font_is_arial(workbook):
     assert workbook._fonts[0].name == "Arial"          # stylesheet default font
     assert ws["A40"].font.name == "Arial"              # an unstyled cell inherits it
     assert workbook._named_styles["Normal"].font.name == "Arial"
+
+
+def test_only_flagged_inputs_carry_comments(workbook):
+    ws = workbook["Comps"]
+    # ok inputs: no triangle, even though the figure has a methodology note in Sources
+    assert ws[f"{C('revenue')}6"].comment is None
+    assert ws[f"{C('eps')}6"].comment is None
+    assert ws[f"{C('shares')}6"].comment is None
+    # fallback input: comment explains the substitution
+    da_pa = ws[f"{C('da')}7"].comment
+    assert da_pa is not None and "fallback" in da_pa.text and "AmortizationOfIntangibleAssets" in da_pa.text
+    # missing input: comment lists the tags tried (from the earlier test)
+    assert ws[f"{C('da')}8"].comment is not None
+    total = sum(1 for row in ws.iter_rows() for c in row if c.comment is not None)
+    assert total == 2

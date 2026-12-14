@@ -146,9 +146,11 @@ Bridge · LTM Financials · Valuation Multiples · Operating Metrics), the
 target highlighted in the first row, peers below, a blank row, then
 `Peer Mean / Median / High / Low` computed over the peer rows only, then a
 legend and methodology notes. Blue font = hardcoded input, black = formula.
-Formats: `$1,234.5M`, `12.3x`, `12.3%`, negatives in parentheses. Hover any
-blue cell for its tag and period; missing inputs are red `n/a` with the
-tags tried. Panes freeze on the identifier columns.
+Formats: `$1,234.5M`, `12.3x`, `12.3%`, negatives in parentheses. Only flagged
+cells carry a comment, so a red triangle means "check this": fallback figures
+explain the substitution, missing inputs are red `n/a` listing the tags tried.
+Every other figure's provenance lives in the Sources tab. Panes freeze on the
+identifier columns.
 
 **Sources** sheet. One row per figure per company: metric, value as
 reported, unit, source, XBRL tag(s), period start/end, method (e.g.
@@ -177,7 +179,7 @@ dealkit/
 │   ├── models.py       # Fact, Figure (with provenance), CompanyData
 │   ├── cache.py        # JSON file cache with TTL
 │   └── config.py       # User-Agent resolution (env var, required) and cache TTLs
-├── tests/              # 78 tests, no network needed
+├── tests/              # 79 tests, no network needed
 └── docs/
 ```
 
