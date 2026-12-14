@@ -1,0 +1,159 @@
+"""``dealkit`` command line."""
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+from typing import List, Optional
+
+import typer
+from rich import box
+from rich.console import Console
+from rich.table import Table
+
+from . import __version__
+from . import tags as T
+from .cache import Cache
+from .comps import run_comps, summary_row
+from .edgar import EdgarError
+from .excel import write_comps_workbook
+
+app = typer.Typer(
+    help="dealkit: trading comps from SEC EDGAR + Yahoo Finance, exported to a banker-style Excel sheet.",
+    no_args_is_help=True, add_completion=False,
+)
+console = Console()
+err = Console(stderr=True)
+
+
+def parse_peers(values: Optional[List[str]], extra: List[str]) -> List[str]:
+    """Accept ``--peers A B C``, ``--peers A,B,C`` or repeated ``--peers A --peers B``."""
+    raw: List[str] = []
+    for chunk in (values or []) + list(extra):
+        raw.extend(p for p in chunk.replace(",", " ").split() if p)
+    seen: list[str] = []
+    for p in raw:
+        up = p.upper()
+        if up not in seen:
+            seen.append(up)
+    return seen
+
+
+def _fmt_m(v) -> str:
+    """$ millions in, compact string out ($1,234.5M or $1.2B)."""
+    if v is None:
+        return "n/a"
+    return f"${v / 1000:,.1f}B" if abs(v) >= 1000 else f"${v:,.1f}M"
+
+
+def _fmt_x(v) -> str:
+    if v is None:
+        return "n/a"
+    return v if isinstance(v, str) else f"{v:.1f}x"
+
+
+def _fmt_pct(v) -> str:
+    if v is None:
+        return "n/a"
+    return v if isinstance(v, str) else f"{v * 100:.1f}%"
+
+
+def _print_summary(result) -> None:
+    table = Table(title=f"Trading comps: {result.target.ticker} (USD, LTM)", header_style="bold",
+                  box=box.SIMPLE_HEAD, padding=(0, 1))
+    for col, justify in [("Ticker", "left"), ("LTM", "left"), ("EV", "right"), ("Revenue", "right"),
+                         ("EBITDA", "right"), ("EV/Rev", "right"), ("EV/EBITDA", "right"), ("P/E", "right"),
+                         ("Growth", "right"), ("Margin", "right")]:
+        table.add_column(col, justify=justify, no_wrap=True)
+    for i, company in enumerate(result.companies):
+        row = summary_row(company)
+        style = "bold yellow" if i == 0 else ""
+        table.add_row(
+            row["ticker"], row["period_end"].strftime("%b-%y") if row["period_end"] else "n/a",
+            _fmt_m(row["enterprise_value"]), _fmt_m(row["revenue"]),
+            _fmt_m(row["ebitda"]), _fmt_x(row["ev_revenue"]), _fmt_x(row["ev_ebitda"]), _fmt_x(row["pe"]),
+            _fmt_pct(row["revenue_growth"]), _fmt_pct(row["ebitda_margin"]), style=style,
+        )
+        if i == 0 and result.peers:
+            table.add_section()
+    console.print(table)
+    for company in result.companies:
+        for flag in company.flags:
+            console.print(f"  [yellow]![/yellow] {company.ticker}: {flag}")
+    for w in result.warnings:
+        console.print(f"  [red]![/red] {w}")
+
+
+@app.callback()
+def _root(version: bool = typer.Option(False, "--version", help="Show version and exit.")):
+    if version:
+        console.print(f"dealkit {__version__}")
+        raise typer.Exit()
+
+
+@app.command(context_settings={"allow_extra_args": True})
+def comps(
+    ctx: typer.Context,
+    target: str = typer.Argument(..., help="Target company ticker, e.g. MSFT."),
+    peers: Optional[List[str]] = typer.Option(None, "--peers", "-p",
+                                              help="Peer tickers (space- or comma-separated, or repeat the flag)."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o",
+                                       help="Output .xlsx path. Default: comps_<TARGET>_<YYYYMMDD>.xlsx"),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Ignore cached API responses (still writes them)."),
+    user_agent: Optional[str] = typer.Option(None, "--user-agent", envvar="DEALKIT_USER_AGENT",
+                                             help="EDGAR User-Agent, e.g. 'myapp/1.0 (you@example.com)'."),
+):
+    """Build a trading comps sheet for TARGET against its PEERS."""
+    peer_list = parse_peers(peers, ctx.args)
+    if not peer_list:
+        err.print("[red]Give at least one peer:[/red] dealkit comps MSFT --peers GOOGL AAPL")
+        raise typer.Exit(code=2)
+
+    cache = Cache(enabled=not no_cache)
+    try:
+        with console.status("Starting...") as status:
+            result = run_comps(target, peer_list, cache=cache, user_agent=user_agent,
+                               on_progress=lambda msg: status.update(msg))
+    except EdgarError as exc:
+        err.print(f"[red]EDGAR error:[/red] {exc}")
+        raise typer.Exit(code=1)
+    except Exception as exc:  # network, yfinance, etc.
+        err.print(f"[red]Failed:[/red] {type(exc).__name__}: {exc}")
+        raise typer.Exit(code=1)
+
+    _print_summary(result)
+    if not result.peers:
+        err.print("[red]No usable peers; sheet not written.[/red]")
+        raise typer.Exit(code=1)
+
+    out = out or Path(f"comps_{result.target.ticker}_{date.today():%Y%m%d}.xlsx")
+    write_comps_workbook(result.target, result.peers, out, source_rows=result.sources,
+                         market_as_of=result.market_as_of)
+    console.print(f"\n[green]Wrote[/green] {out}  (sheets: Comps, Sources, Tag Map)")
+
+
+@app.command()
+def tags():
+    """Show which us-gaap XBRL tags map to each metric (fallback order)."""
+    table = Table(title="dealkit EDGAR tag map", header_style="bold")
+    table.add_column("Metric")
+    table.add_column("Statement")
+    table.add_column("Tags, in priority order")
+    for spec in T.ALL_SPECS:
+        kind = "flow (LTM)" if spec.kind == "flow" else "balance sheet"
+        table.add_row(spec.label, kind, "\n".join(
+            f"{i + 1}. {t}" + ("" if i < spec.equivalent else "  (fallback)") for i, t in enumerate(spec.candidates)))
+    console.print(table)
+    console.print("Composites: total debt = non-current + current + short-term borrowings; "
+                  "cash = reported total, else cash + ST investments; "
+                  "D&A = combined tag, else depreciation + amortization of intangibles.")
+
+
+@app.command("clear-cache")
+def clear_cache():
+    """Delete cached EDGAR / Yahoo responses."""
+    c = Cache()
+    console.print(f"Removed {c.clear()} cached files from {c.directory}")
+
+
+if __name__ == "__main__":
+    app()

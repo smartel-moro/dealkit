@@ -1,0 +1,452 @@
+"""Turn raw EDGAR facts into LTM figures with provenance.
+
+The hard part of comps is not the arithmetic, it is getting a clean
+last-twelve-months (LTM) number out of filings that only report fiscal years
+(10-K) and year-to-date periods (10-Q). The standard bridge is::
+
+    LTM = latest fiscal year + current YTD - prior-year YTD
+
+``ltm()`` implements that, with fallbacks (sum of four discrete quarters,
+then the latest annual figure flagged as approximate) and tolerance for
+52/53-week fiscal calendars.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Optional
+
+from .models import Fact, Figure
+from . import tags as T
+
+ACCEPTED_FORMS = {
+    "10-K", "10-K/A", "10-KT", "10-KT/A",
+    "10-Q", "10-Q/A", "10-QT", "10-QT/A",
+    "20-F", "20-F/A", "40-F", "40-F/A",
+}
+
+ANNUAL_MIN, ANNUAL_MAX = 350, 380      # days; 52/53-week years are 364/371
+QUARTER_MIN, QUARTER_MAX = 80, 100
+DATE_TOL_DAYS = 10                     # fiscal calendars drift a few days a year
+
+FactsByTag = dict[str, list[Fact]]
+
+
+# --- parsing ------------------------------------------------------------------
+
+def parse_companyfacts(payload: dict) -> FactsByTag:
+    """Flatten EDGAR's companyfacts JSON into ``{tag: [Fact, ...]}``.
+
+    Only us-gaap facts from periodic reports (10-K / 10-Q families) are kept;
+    8-K earnings releases and the like are dropped.
+    """
+    out: FactsByTag = {}
+    gaap = payload.get("facts", {}).get("us-gaap", {})
+    for tag, body in gaap.items():
+        for unit, entries in body.get("units", {}).items():
+            for e in entries:
+                if e.get("form") not in ACCEPTED_FORMS:
+                    continue
+                try:
+                    fact = Fact(
+                        tag=tag,
+                        value=float(e["val"]),
+                        end=date.fromisoformat(e["end"]),
+                        start=date.fromisoformat(e["start"]) if e.get("start") else None,
+                        form=e["form"],
+                        filed=date.fromisoformat(e["filed"]),
+                        accn=e.get("accn", ""),
+                        fy=e.get("fy"),
+                        fp=e.get("fp"),
+                        unit=unit,
+                    )
+                except (KeyError, ValueError, TypeError):
+                    continue
+                out.setdefault(tag, []).append(fact)
+    return out
+
+
+# --- helpers ------------------------------------------------------------------
+
+def _near(a: date, b: date, tol: int = DATE_TOL_DAYS) -> bool:
+    return abs((a - b).days) <= tol
+
+
+def _dedupe(facts: list[Fact]) -> list[Fact]:
+    """One fact per (start, end) period: the most recently filed value wins.
+
+    The same period shows up in several filings (the 10-Q that reported it,
+    then the next year's comparative column). Taking the latest filing picks
+    up restatements automatically.
+    """
+    best: dict[tuple, Fact] = {}
+    for f in facts:
+        key = (f.start, f.end)
+        cur = best.get(key)
+        if cur is None or (f.filed, f.accn) > (cur.filed, cur.accn):
+            best[key] = f
+    return list(best.values())
+
+
+def _is_annual(f: Fact) -> bool:
+    return ANNUAL_MIN <= f.duration_days <= ANNUAL_MAX
+
+
+def _is_quarter(f: Fact) -> bool:
+    return QUARTER_MIN <= f.duration_days <= QUARTER_MAX
+
+
+# --- LTM --------------------------------------------------------------------------
+
+@dataclass
+class LTMResult:
+    value: float
+    start: date
+    end: date
+    method: str
+    components: list[Fact] = field(default_factory=list)
+    approximate: bool = False
+
+
+def _pick_period_end(ends: list[date], as_of: Optional[date]) -> Optional[date]:
+    if not ends:
+        return None
+    if as_of is None:
+        return ends[-1]
+    close = [e for e in ends if _near(e, as_of)]
+    if close:
+        return min(close, key=lambda e: abs((e - as_of).days))
+    earlier = [e for e in ends if e <= as_of]
+    return earlier[-1] if earlier else None
+
+
+def _quarter_chain(flows: list[Fact], end: date) -> Optional[list[Fact]]:
+    chain: list[Fact] = []
+    cursor = end
+    for _ in range(4):
+        qs = [f for f in flows if _is_quarter(f) and _near(f.end, cursor, 7)]
+        if not qs:
+            return None
+        q = max(qs, key=lambda f: f.filed)
+        chain.append(q)
+        cursor = q.start - timedelta(days=1)
+    return list(reversed(chain))
+
+
+def ltm(facts: list[Fact], as_of: Optional[date] = None) -> Optional[LTMResult]:
+    """Last-twelve-months value for one tag's duration facts.
+
+    ``as_of`` pins the period end (used for prior-year LTM in growth calcs);
+    by default the most recent period is used.
+    """
+    flows = _dedupe([f for f in facts if not f.is_instant])
+    if not flows:
+        return None
+
+    ends = sorted({f.end for f in flows})
+    E = _pick_period_end(ends, as_of)
+    if E is None:
+        return None
+    ending_at_E = [f for f in flows if f.end == E]
+
+    # 1. A twelve-month fact ends exactly here: a 10-K fiscal year, or a
+    #    trailing-twelve-month column some filers (Amazon) put in their 10-Q.
+    annual_at_E = [f for f in ending_at_E if _is_annual(f)]
+    if annual_at_E:
+        a = max(annual_at_E, key=lambda f: f.filed)
+        return LTMResult(a.value, a.start, a.end, _twelve_month_label(a), [a])
+
+    # 2. FY + current YTD - prior YTD.
+    ytds = [f for f in ending_at_E if f.duration_days < ANNUAL_MIN]
+    if ytds:
+        ytd = max(ytds, key=lambda f: f.duration_days)
+        fy_candidates = [f for f in flows if _is_annual(f)
+                         and _near(f.end, ytd.start - timedelta(days=1))]
+        if fy_candidates:
+            fy = max(fy_candidates, key=lambda f: f.filed)
+            priors = [f for f in flows
+                      if f.end < E
+                      and _near(f.start, fy.start)
+                      and abs(f.duration_days - ytd.duration_days) <= DATE_TOL_DAYS]
+            if priors:
+                p = max(priors, key=lambda f: f.filed)
+                return LTMResult(
+                    round(fy.value + ytd.value - p.value, 6),
+                    p.end + timedelta(days=1), E,
+                    f"LTM to {E}: FY{fy.end.year} ({fy.form}) + YTD to {ytd.end} "
+                    f"({ytd.form}) - YTD to {p.end}",
+                    [fy, ytd, p],
+                )
+
+    # 3. Four consecutive discrete quarters.
+    chain = _quarter_chain(flows, E)
+    if chain:
+        return LTMResult(round(sum(f.value for f in chain), 6), chain[0].start, E,
+                         f"LTM to {E}: sum of 4 quarters", chain)
+
+    # 4. Give up on LTM: latest annual at or before E, flagged.
+    annuals = [f for f in flows if _is_annual(f) and f.end <= E]
+    if annuals:
+        a = max(annuals, key=lambda f: (f.end, f.filed))
+        return LTMResult(a.value, a.start, a.end,
+                         f"{_twelve_month_label(a)}; LTM bridge unavailable",
+                         [a], approximate=True)
+    return None
+
+
+def _twelve_month_label(f: Fact) -> str:
+    if f.form.startswith("10-K"):
+        return f"FY{f.end.year} annual ({f.form} filed {f.filed})"
+    return f"Trailing twelve months to {f.end} as reported in {f.form} (filed {f.filed})"
+
+
+# --- instants -----------------------------------------------------------------------
+
+def latest_instant(facts: list[Fact], at: Optional[date] = None) -> Optional[Fact]:
+    """Most recent balance-sheet fact (latest filing wins on ties).
+
+    With ``at``, only facts dated within a few days of ``at`` qualify, so that
+    components summed together come from the same balance sheet.
+    """
+    inst = [f for f in facts if f.is_instant]
+    if at is not None:
+        inst = [f for f in inst if _near(f.end, at, 7)]
+    if not inst:
+        return None
+    return max(inst, key=lambda f: (f.end, f.filed, f.accn))
+
+
+# --- resolution: spec -> Figure ---------------------------------------------------------
+
+def _missing(spec: T.TagSpec, extra: str = "") -> Figure:
+    note = f"no data for tags: {', '.join(spec.candidates)}"
+    if extra:
+        note = f"{extra}; {note}"
+    return Figure(spec.metric, spec.label, None, spec.unit, status="missing", note=note)
+
+
+def resolve_flow(spec: T.TagSpec, facts: FactsByTag, as_of: Optional[date] = None) -> Figure:
+    """LTM figure for a flow metric, trying each candidate tag in order.
+
+    The freshest period wins; ties go to the higher-priority tag.
+    """
+    found: list[tuple[int, str, LTMResult]] = []
+    for i, tag in enumerate(spec.candidates):
+        tag_facts = facts.get(tag)
+        if not tag_facts:
+            continue
+        res = ltm(tag_facts, as_of=as_of)
+        if res is not None:
+            found.append((i, tag, res))
+    if not found:
+        return _missing(spec)
+
+    i, tag, res = max(found, key=lambda t: (t[2].end, not t[2].approximate, -t[0]))
+    is_fallback_tag = i >= spec.equivalent
+    notes = []
+    if is_fallback_tag:
+        notes.append(f"fallback tag {tag} (preferred: {spec.candidates[0]})")
+    if res.approximate:
+        notes.append("LTM bridge unavailable; latest fiscal-year figure used")
+    if spec.note:
+        notes.append(spec.note)
+    return Figure(
+        metric=spec.metric, label=spec.label, value=res.value, unit=spec.unit, tag=tag,
+        period_start=res.start, period_end=res.end, method=res.method,
+        forms=sorted({c.form for c in res.components}),
+        filed=sorted({c.filed for c in res.components}),
+        accns=sorted({c.accn for c in res.components}),
+        status="fallback" if (is_fallback_tag or res.approximate) else "ok",
+        note="; ".join(notes),
+    )
+
+
+def resolve_instant(spec: T.TagSpec, facts: FactsByTag, at: Optional[date] = None) -> Figure:
+    found: list[tuple[int, Fact]] = []
+    for i, tag in enumerate(spec.candidates):
+        f = latest_instant(facts.get(tag, []), at=at)
+        if f is not None:
+            found.append((i, f))
+    if not found:
+        return _missing(spec)
+    i, f = max(found, key=lambda t: (t[1].end, -t[0]))
+    is_fallback_tag = i >= spec.equivalent
+    note = f"fallback tag {f.tag} (preferred: {spec.candidates[0]})" if is_fallback_tag else ""
+    return Figure(
+        metric=spec.metric, label=spec.label, value=f.value, unit=spec.unit, tag=f.tag,
+        period_end=f.end, method=f"balance sheet as of {f.end} ({f.form} filed {f.filed})",
+        forms=[f.form], filed=[f.filed], accns=[f.accn],
+        status="fallback" if is_fallback_tag else "ok", note=note,
+    )
+
+
+def _sum_parts(metric: str, label: str, parts: list[Figure], status: str, note: str) -> Figure:
+    value = sum(p.value for p in parts)
+    ends = [p.period_end for p in parts if p.period_end]
+    if any(p.status == "fallback" for p in parts) and status == "ok":
+        status = "fallback"
+        note = "; ".join(filter(None, [note, "one or more components used a fallback tag"]))
+    return Figure(
+        metric=metric, label=label, value=value, unit="USD",
+        tag=" + ".join(p.tag or "?" for p in parts),
+        period_end=max(ends) if ends else None,
+        method="sum of components: " + " + ".join(p.tag or "?" for p in parts),
+        forms=sorted({f for p in parts for f in p.forms}),
+        filed=sorted({d for p in parts for d in p.filed}),
+        accns=sorted({a for p in parts for a in p.accns}),
+        status=status, note=note,
+    )
+
+
+def resolve_da(facts: FactsByTag, as_of: Optional[date] = None) -> tuple[Figure, list[Figure]]:
+    """Depreciation & amortization.
+
+    Prefer a single combined tag. Microsoft and Alphabet only tag the pieces,
+    so fall back to Depreciation + AmortizationOfIntangibleAssets, and finally
+    to Depreciation alone (flagged: it understates D&A).
+    """
+    combined = resolve_flow(T.DEPRECIATION_AMORTIZATION, facts, as_of=as_of)
+    if combined.value is not None:
+        return combined, []
+
+    dep = resolve_flow(T.DEPRECIATION_ONLY, facts, as_of=as_of)
+    if dep.value is None:
+        tried = T.DEPRECIATION_AMORTIZATION.candidates + T.DEPRECIATION_ONLY.candidates
+        return Figure("depreciation_amortization", "D&A", None, "USD", status="missing",
+                      note=f"no data for tags: {', '.join(tried)}"), []
+
+    amort = resolve_flow(T.AMORTIZATION_ONLY, facts, as_of=dep.period_end)
+    if amort.value is not None and amort.period_end == dep.period_end:
+        fig = Figure(
+            metric="depreciation_amortization", label="D&A",
+            value=round(dep.value + amort.value, 6), unit="USD",
+            tag=f"{dep.tag} + {amort.tag}",
+            period_start=dep.period_start, period_end=dep.period_end,
+            method=f"sum of components: {dep.tag} + {amort.tag}; {dep.method}",
+            forms=sorted(set(dep.forms + amort.forms)),
+            filed=sorted(set(dep.filed + amort.filed)),
+            accns=sorted(set(dep.accns + amort.accns)),
+            status="fallback",
+            note="no combined D&A tag; built as depreciation + amortization of intangibles",
+        )
+        return fig, [dep, amort]
+
+    fig = Figure(**{**dep.__dict__, "metric": "depreciation_amortization", "label": "D&A",
+                    "status": "fallback",
+                    "note": "amortization not separately tagged; D&A = depreciation only (may understate)"})
+    return fig, [dep]
+
+
+def resolve_total_debt(facts: FactsByTag) -> tuple[Figure, list[Figure]]:
+    """Total debt = non-current LTD + current portion + short-term borrowings.
+
+    Falls back to a total-LTD tag (which already includes the current
+    portion) plus short-term borrowings. Returns the figure and the component
+    figures for the Sources tab.
+    """
+    noncurrent = resolve_instant(T.DEBT_NONCURRENT, facts)
+    if noncurrent.value is not None:
+        at = noncurrent.period_end
+        parts = [noncurrent]
+        for spec in (T.DEBT_CURRENT, T.DEBT_SHORT_TERM):
+            fig = resolve_instant(spec, facts, at=at)
+            if fig.value is not None:
+                parts.append(fig)
+        if len(parts) == 1:
+            catch = resolve_instant(T.DEBT_CURRENT_CATCHALL, facts, at=at)
+            if catch.value is not None:
+                parts.append(catch)
+        return _sum_parts("total_debt", "Total debt", parts, "ok", ""), parts
+
+    all_in = resolve_instant(T.DEBT_ALL_IN, facts)
+    if all_in.value is not None:
+        fig = Figure(**{**all_in.__dict__, "metric": "total_debt", "label": "Total debt",
+                        "status": "fallback",
+                        "note": "no non-current/current split reported; combined long- and short-term debt tag used"})
+        return fig, [all_in]
+
+    total = resolve_instant(T.DEBT_TOTAL_INCL_CURRENT, facts)
+    if total.value is not None:
+        parts = [total]
+        st = resolve_instant(T.DEBT_SHORT_TERM, facts, at=total.period_end)
+        if st.value is not None:
+            parts.append(st)
+        return _sum_parts("total_debt", "Total debt", parts, "fallback",
+                          "no non-current/current split reported; total long-term debt tag used"), parts
+
+    tried = [t for s in (T.DEBT_NONCURRENT, T.DEBT_ALL_IN, T.DEBT_TOTAL_INCL_CURRENT) for t in s.candidates]
+    return Figure("total_debt", "Total debt", None, "USD", status="missing",
+                  note=f"no debt tags found (company may carry no debt): {', '.join(tried)}"), []
+
+
+def resolve_cash(facts: FactsByTag) -> tuple[Figure, list[Figure]]:
+    """Cash & short-term investments: reported total if available, else cash + STI."""
+    total = resolve_instant(T.CASH_TOTAL, facts)
+    cash = resolve_instant(T.CASH_ONLY, facts)
+    if total.value is not None and (cash.value is None or total.period_end >= cash.period_end):
+        fig = Figure(**{**total.__dict__, "metric": "cash", "label": "Cash & ST investments"})
+        return fig, [total]
+    if cash.value is None:
+        tried = T.CASH_TOTAL.candidates + T.CASH_ONLY.candidates
+        return Figure("cash", "Cash & ST investments", None, "USD", status="missing",
+                      note=f"no data for tags: {', '.join(tried)}"), []
+    sti = resolve_instant(T.SHORT_TERM_INVESTMENTS, facts, at=cash.period_end)
+    if sti.value is not None:
+        return _sum_parts("cash", "Cash & ST investments", [cash, sti], "ok", ""), [cash, sti]
+    return _sum_parts("cash", "Cash & ST investments", [cash], "fallback",
+                      "no short-term investments tag found; cash & equivalents only"), [cash]
+
+
+# --- assembly -----------------------------------------------------------------------------
+
+def assemble_figures(facts: FactsByTag) -> tuple[dict[str, Figure], list[Figure]]:
+    """All metrics for one company.
+
+    Returns ``(figures, source_rows)``: ``figures`` is keyed by metric and feeds
+    the comps sheet; ``source_rows`` additionally includes the balance-sheet
+    components that were summed, for the Sources tab.
+    """
+    figures: dict[str, Figure] = {}
+    sources: list[Figure] = []
+
+    revenue = resolve_flow(T.REVENUE, facts)
+    figures["revenue"] = revenue
+    anchor = revenue.period_end  # keep every flow on the same LTM window
+
+    if anchor is not None:
+        prior = resolve_flow(T.REVENUE, facts, as_of=anchor - timedelta(days=365))
+        prior.metric, prior.label = "prior_revenue", "Revenue (prior-year LTM)"
+        if prior.value is not None and prior.period_end is not None and not _near(prior.period_end, anchor - timedelta(days=365), 45):
+            prior.status, prior.note = "fallback", f"prior period ends {prior.period_end}, not one year before {anchor}"
+    else:
+        prior = Figure("prior_revenue", "Revenue (prior-year LTM)", None, "USD",
+                       status="missing", note="current revenue missing")
+    figures["prior_revenue"] = prior
+
+    figures["operating_income"] = resolve_flow(T.OPERATING_INCOME, facts, as_of=anchor)
+    da, da_parts = resolve_da(facts, as_of=anchor)
+    figures["depreciation_amortization"] = da
+    figures["net_income"] = resolve_flow(T.NET_INCOME, facts, as_of=anchor)
+    figures["eps_diluted"] = resolve_flow(T.EPS_DILUTED, facts, as_of=anchor)
+
+    debt, debt_parts = resolve_total_debt(facts)
+    cash, cash_parts = resolve_cash(facts)
+    if debt.value is None and cash.value is not None:
+        # The balance sheet is there but carries no debt tag at all: XBRL has no
+        # way to say "zero", so treat it as debt-free and say so loudly.
+        debt = Figure(
+            metric="total_debt", label="Total debt", value=0.0, unit="USD", tag="(none)",
+            period_end=cash.period_end, method="no debt tags in filings; assumed zero",
+            status="fallback",
+            note="no debt tags found in filings; assumed debt-free, verify the balance sheet "
+                 f"(tags tried: {debt.note.split(': ', 1)[-1] if debt.note else 'n/a'})",
+        )
+    figures["total_debt"] = debt
+    figures["cash"] = cash
+
+    sources.extend(figures.values())
+    # Components are only interesting when something was actually summed.
+    for parts in (da_parts, debt_parts, cash_parts):
+        if len(parts) > 1:
+            sources.extend(parts)
+    return figures, sources

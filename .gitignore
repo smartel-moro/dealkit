@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+# API response cache (default ~/.cache/dealkit; any in-repo location too)
+.dealkit_cache/
+.cache/
+dealkit_cache/
+*.xlsx
+!docs/*.xlsx
+.DS_Store
