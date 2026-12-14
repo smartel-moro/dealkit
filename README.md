@@ -249,7 +249,7 @@ dealkit/
 │   ├── models.py       # Fact, Figure (with provenance), CompanyData
 │   ├── cache.py        # JSON file cache with TTL
 │   └── config.py       # User-Agent resolution (env var, required) and cache TTLs
-├── tests/              # 104 tests, no network needed
+├── tests/              # 108 tests, no network needed
 └── docs/
 ```
 
