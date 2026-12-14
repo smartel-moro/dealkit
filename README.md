@@ -58,7 +58,7 @@ three questions.
 Requires Python 3.10+.
 
 ```bash
-git clone https://github.com/<you>/dealkit && cd dealkit
+git clone https://github.com/smartel-moro/dealkit && cd dealkit
 uv sync                      # or: python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
 ```
 
