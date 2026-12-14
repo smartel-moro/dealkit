@@ -285,13 +285,36 @@ def resolve_flow(spec: T.TagSpec, facts: FactsByTag, as_of: Optional[date] = Non
             stale.append(f"{tag} (latest {res.end})")
             continue
         found.append((i, tag, res))
-    if not found:
+    best = max(found, key=lambda t: (t[2].end, not t[2].approximate, -t[0])) if found else None
+
+    # A filer that switches between synonymous tags mid-year (Salesforce moved interest
+    # expense from InterestExpenseDebt to InterestExpenseNonoperating in 2026) leaves no
+    # single tag able to bridge the window. Only then, pool the equivalent tags; never
+    # when one tag covers the window on its own, since synonyms can still differ in scope.
+    if as_of is not None and spec.equivalent > 1 and (
+            best is None or best[2].approximate or not _near(best[2].end, as_of)):
+        pooled = [f for t in spec.candidates[:spec.equivalent] for f in facts.get(t, [])]
+        res = ltm(pooled, as_of=as_of) if pooled else None
+        if res is not None and _near(res.end, as_of) and not res.approximate:
+            tags_used = sorted({c.tag for c in res.components})
+            if len(tags_used) > 1:
+                notes = [f"LTM bridged across equivalent tags ({' + '.join(tags_used)}): the filer switched tags"]
+                if spec.note:
+                    notes.append(spec.note)
+                return Figure(
+                    metric=spec.metric, label=spec.label, value=res.value, unit=spec.unit, tag=" + ".join(tags_used),
+                    period_start=res.start, period_end=res.end, method=res.method,
+                    forms=sorted({c.form for c in res.components}), filed=sorted({c.filed for c in res.components}),
+                    accns=sorted({c.accn for c in res.components}), status="fallback", note="; ".join(notes),
+                )
+
+    if best is None:
         fig = _missing(spec)
         if stale:
             fig.note += f"; stale data ignored: {', '.join(stale)}"
         return fig
 
-    i, tag, res = max(found, key=lambda t: (t[2].end, not t[2].approximate, -t[0]))
+    i, tag, res = best
     is_fallback_tag = i >= spec.equivalent
     notes = []
     if is_fallback_tag:
@@ -477,23 +500,30 @@ def resolve_dilution(facts: FactsByTag, as_of: Optional[date] = None) -> Figure:
     )
 
 
-QUALITY_THRESHOLD = 0.10  # non-operating items above this share of pre-tax income get flagged
+QUALITY_THRESHOLD = 0.10  # one-off non-operating items above this share of pre-tax income get flagged
 
 
 def resolve_adjusted_eps(figures: dict[str, Figure], facts: FactsByTag,
-                         as_of: Optional[date] = None) -> tuple[Figure, Figure, Figure]:
-    """Adjusted EPS = reported diluted EPS with non-operating items stripped out.
+                         as_of: Optional[date] = None) -> tuple[Figure, Figure, Figure, Figure]:
+    """Adjusted EPS = reported diluted EPS with one-off non-operating items stripped out.
 
-    Non-operating items are measured as pre-tax income - operating income and
-    removed at the effective tax rate. When they exceed ``QUALITY_THRESHOLD``
-    of pre-tax income, both the reported EPS and the adjusted EPS are marked
-    ``check`` so the P/E gets a visible flag (Alphabet's 2026 investment gains
-    are the motivating case). Returns (adjusted_eps, pretax_income, income_tax).
+    Interest expense is a recurring cost of the capital structure, so it stays
+    in: adjusted pre-tax income = EBIT - interest expense, and the one-offs are
+    whatever separates that from reported pre-tax income (gains on equity
+    stakes, impairments, FX, settlements). They come out at the effective tax
+    rate. When they exceed ``QUALITY_THRESHOLD`` of pre-tax income, the
+    reported EPS and the adjusted EPS are marked ``check`` so the P/E gets a
+    visible flag (Alphabet's and Amazon's 2026 investment gains are the
+    motivating case). A borrower with interest expense and nothing else below
+    the line therefore gets an adjusted EPS equal to its reported EPS.
+
+    Returns (adjusted_eps, pretax_income, income_tax, interest_expense).
     """
     pretax = resolve_flow(T.PRETAX_INCOME, facts, as_of=as_of)
     tax = resolve_flow(T.INCOME_TAX, facts, as_of=as_of)
+    interest = resolve_flow(T.INTEREST_EXPENSE, facts, as_of=as_of)
     ebit, ni, eps = figures["operating_income"], figures["net_income"], figures["eps_diluted"]
-    label = "Adj. diluted EPS (ex non-operating items)"
+    label = "Adj. diluted EPS (ex one-off non-operating items)"
 
     if pretax.value is None and ni.value is not None and tax.value is not None and ni.period_end == tax.period_end:
         why = pretax.note
@@ -508,41 +538,50 @@ def resolve_adjusted_eps(figures: dict[str, Figure], facts: FactsByTag,
 
     if any(f.value is None for f in (pretax, ebit, ni, eps)):
         return Figure("adjusted_eps", label, None, "USD/shares", status="missing",
-                      note="pre-tax income, EBIT, net income or EPS missing; cannot adjust"), pretax, tax
+                      note="pre-tax income, EBIT, net income or EPS missing; cannot adjust"), pretax, tax, interest
     if ni.value <= 0:
         return Figure("adjusted_eps", label, None, "USD/shares", status="missing",
-                      note="net income is not positive; adjusted EPS not meaningful"), pretax, tax
+                      note="net income is not positive; adjusted EPS not meaningful"), pretax, tax, interest
 
-    nonop = pretax.value - ebit.value
-    share = abs(nonop) / abs(pretax.value) if pretax.value else 0.0
+    if interest.value is None:
+        interest_value = 0.0
+        interest_note = ("no interest expense tag found (tried: "
+                         f"{', '.join(T.INTEREST_EXPENSE.candidates)}); treated as 0, so for a borrower the "
+                         "adjusted EPS is overstated by the after-tax interest")
+    else:
+        interest_value, interest_note = interest.value, ""
+    adj_pretax = ebit.value - interest_value
+    oneoffs = pretax.value - adj_pretax
+    share = abs(oneoffs) / abs(pretax.value) if pretax.value else 0.0
     if tax.value is not None and pretax.value > 0 and 0 <= tax.value / pretax.value <= 0.5:
         etr, etr_note = tax.value / pretax.value, "effective rate"
     else:
         etr, etr_note = 0.21, "statutory 21% assumed: effective rate unavailable or implausible"
-    adj_ni = ni.value - nonop * (1 - etr)
+    adj_ni = ni.value - oneoffs * (1 - etr)
     adj_eps = eps.value * adj_ni / ni.value
     flagged = share > QUALITY_THRESHOLD
 
-    method = (f"non-operating items = pre-tax {pretax.value:,.0f} - EBIT {ebit.value:,.0f} = {nonop:,.0f} "
-              f"({share:.0%} of pre-tax income); tax rate {etr:.1%} ({etr_note}); "
-              f"adj. net income = {ni.value:,.0f} - {nonop:,.0f} x (1 - {etr:.3f}) = {adj_ni:,.0f}; "
+    method = (f"one-off non-operating items = pre-tax {pretax.value:,.0f} - (EBIT {ebit.value:,.0f} - interest expense "
+              f"{interest_value:,.0f}) = {oneoffs:,.0f} ({share:.0%} of pre-tax income); tax rate {etr:.1%} ({etr_note}); "
+              f"adj. net income = {ni.value:,.0f} - {oneoffs:,.0f} x (1 - {etr:.3f}) = {adj_ni:,.0f}; "
               f"adj. EPS = reported {eps.value:.2f} x {adj_ni:,.0f} / {ni.value:,.0f}")
     fig = Figure(
         metric="adjusted_eps", label=label, value=round(adj_eps, 4), unit="USD/shares",
-        tag=f"derived from {eps.tag}, {ni.tag}, {ebit.tag}, {pretax.tag}, {tax.tag or 'n/a'}",
+        tag=f"derived from {eps.tag}, {ni.tag}, {ebit.tag}, {pretax.tag}, {interest.tag or 'n/a'}, {tax.tag or 'n/a'}",
         period_start=eps.period_start, period_end=eps.period_end, method=method,
         forms=sorted(set(eps.forms + pretax.forms)), filed=sorted(set(eps.filed + pretax.filed)),
         accns=sorted(set(eps.accns + pretax.accns)),
-        status="check" if flagged else "ok",
+        status="check" if flagged else ("fallback" if interest.value is None else "ok"),
+        note=interest_note,
     )
     if flagged:
         eps.status = "check"
         if eps.note:                      # keep the LTM-EPS methodology, but in the method column
             eps.method = f"{eps.method}; {eps.note}"
-        eps.note = (f"earnings quality: non-operating items are {share:.0%} of pre-tax income "
-                    f"({_short_money(nonop)} of {_short_money(pretax.value)}); the reported P/E includes them, "
-                    "compare Adj. P/E")
-    return fig, pretax, tax
+        eps.note = (f"earnings quality: one-off non-operating items are {share:.0%} of pre-tax income "
+                    f"({_short_money(oneoffs)} of {_short_money(pretax.value)}, interest expense excluded); "
+                    "the reported P/E includes them, compare Adj. P/E")
+    return fig, pretax, tax, interest
 
 
 def _short_money(v: float) -> str:
@@ -582,10 +621,11 @@ def assemble_figures(facts: FactsByTag) -> tuple[dict[str, Figure], list[Figure]
     figures["depreciation_amortization"] = da
     figures["net_income"] = resolve_flow(T.NET_INCOME, facts, as_of=anchor)
     figures["eps_diluted"] = resolve_flow(T.EPS_DILUTED, facts, as_of=anchor)
-    adj_eps, pretax, tax = resolve_adjusted_eps(figures, facts, as_of=anchor)
+    adj_eps, pretax, tax, interest = resolve_adjusted_eps(figures, facts, as_of=anchor)
     figures["adjusted_eps"] = adj_eps
     figures["pretax_income"] = pretax
     figures["income_tax"] = tax
+    figures["interest_expense"] = interest
     figures["dilution_factor"] = resolve_dilution(facts, as_of=anchor)
 
     debt, debt_parts = resolve_total_debt(facts)

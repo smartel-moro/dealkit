@@ -12,46 +12,33 @@ filing it came from.
 ```bash
 dealkit comps MSFT --peers GOOGL AMZN ORCL SAP CRM
 ```
-                                       Trading comps: MSFT (USD, LTM)
-  Ticker   LTM             EV   Revenue    EBITDA   EV/Rev   EV/EBITDA     P/E   Adj P/E   Growth   Margin
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-  MSFT     Sep-26   $3,246.6B   $346.4B   $205.7B     9.4x       15.8x   23.0x     25.0x    17.9%    59.4%
-  GOOGL    Sep-26   $3,196.5B   $471.1B   $185.0B     6.8x       17.3x   14.0x     25.7x    22.2%    39.3%
-  AMZN     Sep-26   $2,828.6B   $797.5B   $183.7B     3.5x       15.4x   20.4x     34.1x    15.4%    23.0%
-  ORCL     Aug-26     $394.7B    $71.8B    $33.9B     5.5x       11.6x   15.2x     14.4x    21.6%    47.3%
-  CRM      Oct-26     $164.6B    $45.3B    $13.2B     3.6x       12.5x   14.7x     20.1x    12.4%    29.1%
-  ! MSFT: D&A: no combined D&A tag; built as depreciation + amortization of intangibles
-  ! GOOGL: D&A: amortization not separately tagged; D&A = depreciation only (may understate)
-  ! GOOGL: Diluted EPS: earnings quality: non-operating items are 45% of pre-tax income ($130.7B of $287.6B); the reported P/E includes them, compare Adj. P/E
-  ! AMZN: Diluted EPS: earnings quality: non-operating items are 40% of pre-tax income ($69.8B of $174.2B); the reported P/E includes them, compare Adj. P/E
-  ! ORCL: D&A: no combined D&A tag; built as depreciation + amortization of intangibles
-  ! ORCL: Pre-tax income: pre-tax income derived as net income + income tax expense; ignores NCI and discontinued operations
-  ! CRM: Diluted EPS: earnings quality: non-operating items are 27% of pre-tax income ($3.4B of $12.6B); the reported P/E includes them, compare Adj. P/E
-  ! SAP: skipped (no us-gaap facts in 10-K/10-Q filings (taxonomies: ifrs-full; forms: 20-F); IFRS filers on Form 20-F/40-F are not supported yet)
-Wrote comps_MSFT.xlsx  (sheets: Comps, Sources, Tag Map)
-Recalculated 86/86 formulas with LibreOffice
+
 ```
                                        Trading comps: MSFT (USD, LTM)
   Ticker   LTM             EV   Revenue    EBITDA   EV/Rev   EV/EBITDA     P/E   Adj P/E   Growth   Margin
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-  MSFT     Sep-26   $3,246.6B   $346.4B   $205.7B     9.4x       15.8x   23.0x     25.0x    17.9%    59.4%
-  GOOGL    Sep-26   $3,196.5B   $471.1B   $185.0B     6.8x       17.3x   14.0x     25.7x    22.2%    39.3%
-  AMZN     Sep-26   $2,828.6B   $797.5B   $183.7B     3.5x       15.4x   20.4x     34.1x    15.4%    23.0%
-  ORCL     Aug-26     $394.7B    $71.8B    $33.9B     5.5x       11.6x   15.2x     14.4x    21.6%    47.3%
-  CRM      Oct-26     $164.6B    $45.3B    $13.2B     3.6x       12.5x   14.7x     20.1x    12.4%    29.1%
+  MSFT     Sep-26   $3,246.6B   $346.4B   $205.7B     9.4x       15.8x   23.0x     25.5x    17.9%    59.4%
+  GOOGL    Sep-26   $3,196.5B   $471.1B   $185.0B     6.8x       17.3x   14.0x     26.2x    22.2%    39.3%
+  AMZN     Sep-26   $2,828.6B   $797.5B   $183.7B     3.5x       15.4x   20.4x     35.7x    15.4%    23.0%
+  ORCL     Aug-26     $394.7B    $71.8B    $33.9B     5.5x       11.6x   15.2x     18.4x    21.6%    47.3%
+  CRM      Oct-26     $164.6B    $45.3B    $13.2B     3.6x       12.5x   14.7x     23.6x    12.4%    29.1%
   ! MSFT: D&A: no combined D&A tag; built as depreciation + amortization of intangibles
   ! GOOGL: D&A: amortization not separately tagged; D&A = depreciation only (may understate)
-  ! GOOGL: Diluted EPS: earnings quality: non-operating items are 45% of pre-tax income ($130.7B of $287.6B); the reported P/E includes them, compare Adj. P/E
-  ! AMZN: Diluted EPS: earnings quality: non-operating items are 40% of pre-tax income ($69.8B of $174.2B); the reported P/E includes them, compare Adj. P/E
+  ! GOOGL: Diluted EPS: earnings quality: one-off non-operating items are 46% of pre-tax income ($133.7B of $287.6B, interest expense excluded); the reported P/E includes them, compare Adj. P/E
+  ! AMZN: Diluted EPS: earnings quality: one-off non-operating items are 43% of pre-tax income ($74.3B of $174.2B, interest expense excluded); the reported P/E includes them, compare Adj. P/E
   ! ORCL: D&A: no combined D&A tag; built as depreciation + amortization of intangibles
+  ! ORCL: Diluted EPS: earnings quality: one-off non-operating items are 17% of pre-tax income ($3.8B of $21.7B, interest expense excluded); the reported P/E includes them, compare Adj. P/E
   ! ORCL: Pre-tax income: pre-tax income derived as net income + income tax expense; ignores NCI and discontinued operations
-  ! CRM: Diluted EPS: earnings quality: non-operating items are 27% of pre-tax income ($3.4B of $12.6B); the reported P/E includes them, compare Adj. P/E
+  ! CRM: Diluted EPS: earnings quality: one-off non-operating items are 38% of pre-tax income ($4.8B of $12.6B, interest expense excluded); the reported P/E includes them, compare Adj. P/E
+  ! CRM: Interest expense: LTM bridged across equivalent tags (InterestExpenseDebt + InterestExpenseNonoperating): the filer switched tags; Recurring cost of the capital structure: kept in adjusted EPS, not stripped as a one-off.
   ! SAP: skipped (no us-gaap facts in 10-K/10-Q filings (taxonomies: ifrs-full; forms: 20-F); IFRS filers on Form 20-F/40-F are not supported yet)
 Wrote comps_MSFT.xlsx  (sheets: Comps, Sources, Tag Map)
 Recalculated 86/86 formulas with LibreOffice
 ```
 
-*(Run on 2026-12-14. Numbers will differ when you run it: filings and prices move.)*
+*(Run on 2026-12-14. Numbers will differ when you run it: filings and prices
+move. SAP is skipped on purpose: it files under IFRS on Form 20-F, which has
+no US GAAP facts for dealkit to read; see [EDGAR tag map](#edgar-tag-map).)*
 
 ![The Comps sheet in Excel: target row highlighted, blue inputs, black formulas, peer statistics](docs/screenshot.png)
 
@@ -72,8 +59,9 @@ three questions.
   EV/EBITDA, P/E, adjusted P/E, growth, margin and the peer mean/median/high/low
   are all Excel formulas pointing at blue input cells. Change an input and the
   sheet updates.
-- **Earnings quality is checked.** When non-operating items (investment
-  gains, interest) are more than 10% of pre-tax income, the EPS cells are
+- **Earnings quality is checked.** When one-off non-operating items (gains
+  on equity stakes, impairments, anything below operating income other than
+  interest expense) are more than 10% of pre-tax income, the EPS cells are
   flagged and an adjusted EPS / P/E with those items stripped out sits next to
   the reported one. In 2026 that is the difference between Alphabet and Amazon
   looking cheap on P/E and looking expensive.
@@ -131,8 +119,8 @@ quotes for 1 h. The SEC's 10 requests/second limit is respected.
 |---|---|---|
 | Share price, basic shares outstanding | Yahoo Finance (`yfinance`) | Latest quote |
 | Diluted shares (approx.) | Yahoo × EDGAR | Basic shares × (diluted ÷ basic weighted-average shares of the latest reported period) |
-| Revenue, EBIT, D&A, net income, diluted EPS, pre-tax income, income tax | EDGAR companyfacts, us-gaap | LTM (see below) |
-| Adjusted EPS | Derived | Reported EPS with non-operating items (pre-tax income − EBIT) removed at the effective tax rate |
+| Revenue, EBIT, D&A, net income, diluted EPS, pre-tax income, income tax, interest expense | EDGAR companyfacts, us-gaap | LTM (see below) |
+| Adjusted EPS | Derived | Reported EPS with one-off non-operating items removed at the effective tax rate; one-offs = pre-tax income − (EBIT − interest expense) |
 | Total debt | EDGAR | Non-current LTD + current portion + short-term borrowings / commercial paper |
 | Cash & ST investments | EDGAR | Reported total, else cash & equivalents + short-term investments |
 | Prior-year revenue | EDGAR | Same LTM routine, anchored one year earlier |
@@ -152,6 +140,10 @@ data ends more than a fiscal year before that window is ignored rather than
 used: Oracle stopped filing the standard pre-tax income tag in 2018, and the
 2018 number must not show up in a 2026 row. When no pre-tax tag survives,
 pre-tax income is derived as net income + income tax expense and flagged.
+A filer that switches between synonymous tags mid-year (Salesforce moved
+interest expense from `InterestExpenseDebt` to `InterestExpenseNonoperating`
+in 2026) gets its bridge built across both tags, flagged; this never happens
+when one tag covers the window on its own, since synonyms can differ in scope.
 
 **Derived (as Excel formulas).** Market cap = price × diluted shares.
 Net debt = total debt − cash & ST investments. EV = market cap + net debt.
@@ -160,16 +152,21 @@ EBITDA = EBIT + D&A. Adjusted P/E = price ÷ adjusted EPS. Multiples return
 missing; `AVERAGE`/`MEDIAN`/`MAX`/`MIN` skip those automatically.
 
 **Earnings quality.** GAAP net income includes whatever sits below operating
-income: interest, and the mark-ups on equity stakes that Alphabet and Amazon
-have been booking in 2026. Non-operating items = pre-tax income − EBIT. If
-they exceed 10% of pre-tax income, the reported EPS is kept but flagged
-(`check`), and the adjusted EPS strips them out at the company's effective tax
-rate (statutory 21% if the effective rate is unusable). Alphabet LTM Sep-26:
-pre-tax $287.6B against EBIT $157.0B, so 45% of pre-tax income is
-non-operating; reported EPS $19.15 becomes $10.45 adjusted, and the P/E goes
-from 14.0x to 25.7x. The adjustment is deliberately blunt
-(it does not separate recurring interest income from one-off gains) and it
-says so in the cell comment.
+income: interest on the company's debt, which recurs, and things like the
+mark-ups on equity stakes that Alphabet and Amazon have been booking in 2026,
+which do not. dealkit keeps the interest and strips the rest: adjusted pre-tax
+income = EBIT − interest expense, and one-offs = reported pre-tax income −
+adjusted pre-tax income. If the one-offs exceed 10% of pre-tax income, the
+reported EPS is kept but flagged (`check`), and the adjusted EPS removes them
+at the company's effective tax rate (statutory 21% if the effective rate is
+unusable). A borrower with nothing but interest below the line gets an
+adjusted EPS equal to its reported EPS. Alphabet LTM Sep-26: pre-tax $287.6B
+against EBIT $157.0B less $3.1B of interest, so $133.7B
+(46% of pre-tax income) is one-off; reported EPS $19.15 becomes
+$10.25 adjusted, and the P/E goes from 14.0x to
+26.2x. When no interest expense tag exists the adjustment treats
+interest as zero and says so, since it cannot then tell interest from
+one-offs.
 
 ### EDGAR tag map
 
@@ -188,6 +185,7 @@ is silent; anything after them is reported as a `fallback`. Full list:
 | Diluted EPS | `EarningsPerShareDiluted` · `EarningsPerShareBasicAndDiluted` · `EarningsPerShareBasic` |
 | Pre-tax income | `IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest` · `IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments`; else net income + income tax (flagged) |
 | Income tax | `IncomeTaxExpenseBenefit` |
+| Interest expense | `InterestExpenseNonoperating` · `InterestExpense` · `InterestExpenseDebt` (missing: treated as 0 and flagged) |
 | Weighted-average shares | `WeightedAverageNumberOfDilutedSharesOutstanding` ÷ `WeightedAverageNumberOfSharesOutstandingBasic` (latest period, ratio only) |
 | Cash & ST inv. | `CashCashEquivalentsAndShortTermInvestments`; else `CashAndCashEquivalentsAtCarryingValue` (or restricted-cash variant, `Cash`) + `ShortTermInvestments` / `MarketableSecuritiesCurrent` / `AvailableForSaleSecuritiesDebtSecuritiesCurrent` / `DebtSecuritiesAvailableForSaleCurrent` |
 | Debt, non-current | `LongTermDebtNoncurrent` · `LongTermNotesAndLoans` · `LongTermNotesPayable` · `LongTermDebtAndCapitalLeaseObligations` · `LongTermDebtAndFinanceLeaseObligationsNoncurrent` |
@@ -280,9 +278,10 @@ is skipped when it is not installed.
   weighted-average ratio from the filing, not a treasury-stock-method build
   from the options and RSU tables (for the names above the difference is
   under 1.3%).
-- Adjusted EPS removes *all* non-operating items at the effective tax rate.
-  It does not separate recurring interest income from one-off investment
-  gains, and the 10% flag threshold is a convention, not a standard.
+- Adjusted EPS removes every non-operating item except interest expense, at
+  the effective tax rate. Recurring interest *income* is therefore stripped
+  along with one-off gains, and the 10% flag threshold is a convention, not a
+  standard.
 - LTM EPS is `FY EPS + YTD EPS - prior YTD EPS`, the usual approximation.
 - IFRS filers (Form 20-F / 40-F) are skipped, not translated.
 - A company whose filings carry no debt tag at all (Shopify after its

@@ -82,44 +82,68 @@ def _figs(ebit, ni, eps):
             "eps_diluted": mk("eps_diluted", "Diluted EPS", eps)}
 
 
-def _facts(pretax, tax):
-    pt = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
-    return {pt: [flow(pt, pretax, date(2025, 10, 1), date(2026, 9, 30), form="10-K")],
-            "IncomeTaxExpenseBenefit": [flow("IncomeTaxExpenseBenefit", tax, date(2025, 10, 1), date(2026, 9, 30), form="10-K")]}
+PT = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
+
+
+def _fy(tag, value):
+    return [flow(tag, value, date(2025, 10, 1), date(2026, 9, 30), form="10-K")]
+
+
+def _facts(pretax, tax, interest=None):
+    d = {PT: _fy(PT, pretax), "IncomeTaxExpenseBenefit": _fy("IncomeTaxExpenseBenefit", tax)}
+    if interest is not None:
+        d["InterestExpenseNonoperating"] = _fy("InterestExpenseNonoperating", interest)
+    return d
 
 
 def test_alphabet_style_investment_gains_are_flagged_and_stripped():
-    # EBIT 157, pre-tax 287.6 (130.6 of non-operating gains), tax 51.9, NI 235.7, EPS 19.15
+    # EBIT 157, interest 2, pre-tax 287.6, tax 51.9, NI 235.7, EPS 19.15
     figs = _figs(157.0, 235.7, 19.15)
-    adj, pretax, tax = resolve_adjusted_eps(figs, _facts(287.6, 51.9))
-    assert pretax.value == 287.6 and tax.value == 51.9
+    adj, pretax, tax, interest = resolve_adjusted_eps(figs, _facts(287.6, 51.9, interest=2.0))
+    assert (pretax.value, tax.value, interest.value) == (287.6, 51.9, 2.0)
     assert adj.status == "check" and figs["eps_diluted"].status == "check"
-    assert "45%" in figs["eps_diluted"].note                      # 130.6 / 287.6
+    oneoffs = 287.6 - (157.0 - 2.0)                                  # 132.6: gains on equity stakes
+    assert "46%" in figs["eps_diluted"].note and "interest expense excluded" in figs["eps_diluted"].note
     etr = 51.9 / 287.6
-    expected_ni = 235.7 - 130.6 * (1 - etr)
-    assert adj.value == pytest.approx(19.15 * expected_ni / 235.7, rel=1e-4)
-    assert adj.value < 11                                           # ~10.5: P/E goes from 14x to ~26x
+    assert adj.value == pytest.approx(19.15 * (235.7 - oneoffs * (1 - etr)) / 235.7, rel=1e-4)
+    assert adj.value < 11                                            # ~10.3: P/E goes from 14x to ~26x
 
 
 def test_small_nonoperating_items_are_not_flagged():
-    figs = _figs(163.2, 142.6, 19.15)                               # Microsoft-like: 14.4 of 177.6 = 8%
-    adj, _, _ = resolve_adjusted_eps(figs, _facts(177.6, 35.0))
+    figs = _figs(163.2, 142.6, 19.15)                                # Microsoft-like
+    adj, _, _, _ = resolve_adjusted_eps(figs, _facts(177.6, 35.0, interest=3.0))
+    oneoffs = 177.6 - (163.2 - 3.0)                                  # 17.4 = 9.8% of pre-tax
     assert adj.status == "ok" and figs["eps_diluted"].status == "ok"
-    assert adj.value == pytest.approx(19.15 * (142.6 - 14.4 * (1 - 35.0 / 177.6)) / 142.6, rel=1e-4)
+    assert adj.value == pytest.approx(19.15 * (142.6 - oneoffs * (1 - 35.0 / 177.6)) / 142.6, rel=1e-4)
+
+
+def test_interest_alone_never_raises_adjusted_eps_above_reported():
+    # heavily indebted, nothing else below the line: EBIT 100, interest 40, pre-tax 60, tax 12, NI 48
+    figs = _figs(100.0, 48.0, 4.80)
+    adj, _, _, interest = resolve_adjusted_eps(figs, _facts(60.0, 12.0, interest=40.0))
+    assert interest.value == 40.0
+    assert adj.status == "ok" and figs["eps_diluted"].status == "ok"
+    assert adj.value == pytest.approx(4.80)                          # interest is a real recurring cost: no add-back
+    # the same company with no interest tag: dealkit cannot tell interest from one-offs, so it flags it
+    figs = _figs(100.0, 48.0, 4.80)
+    adj, _, _, interest = resolve_adjusted_eps(figs, _facts(60.0, 12.0))
+    assert interest.status == "missing"
+    assert adj.status == "check" and "no interest expense tag" in adj.note and "overstated" in adj.note
+    assert adj.value > 4.80
 
 
 def test_adjusted_eps_missing_without_pretax_or_with_losses():
     figs = _figs(100.0, 80.0, 1.0)
-    adj, pretax, _ = resolve_adjusted_eps(figs, {})
+    adj, pretax, _, _ = resolve_adjusted_eps(figs, {})
     assert adj.status == "missing" and pretax.status == "missing"
     figs = _figs(100.0, -5.0, -0.1)
-    adj, _, _ = resolve_adjusted_eps(figs, _facts(90.0, 1.0))
+    adj, _, _, _ = resolve_adjusted_eps(figs, _facts(90.0, 1.0))
     assert adj.status == "missing"
 
 
 def test_statutory_rate_when_effective_rate_implausible():
-    figs = _figs(100.0, 150.0, 1.5)                                 # tax benefit on positive pre-tax: ETR < 0
-    adj, _, _ = resolve_adjusted_eps(figs, _facts(140.0, -10.0))
+    figs = _figs(100.0, 150.0, 1.5)                                  # tax benefit on positive pre-tax: ETR < 0
+    adj, _, _, _ = resolve_adjusted_eps(figs, _facts(140.0, -10.0, interest=0.0))
     assert "statutory" in adj.method
     assert adj.value == pytest.approx(1.5 * (150.0 - 40.0 * 0.79) / 150.0, rel=1e-4)
 
@@ -165,9 +189,38 @@ def test_pretax_income_derived_from_net_income_plus_tax_when_tag_is_stale():
     figs = _figs(23.06, 18.92, 6.38)
     old = T.PRETAX_INCOME.candidates[0]
     facts = {old: _ltm_set(old, 2018, 12.89, 2.54, 2.50),
-             "IncomeTaxExpenseBenefit": [flow("IncomeTaxExpenseBenefit", 2.81, date(2025, 10, 1), date(2026, 9, 30), form="10-K")]}
-    adj, pretax, tax = resolve_adjusted_eps(figs, facts, as_of=date(2026, 9, 30))
+             "IncomeTaxExpenseBenefit": _fy("IncomeTaxExpenseBenefit", 2.81),
+             "InterestExpenseNonoperating": _fy("InterestExpenseNonoperating", 5.10)}
+    adj, pretax, tax, interest = resolve_adjusted_eps(figs, facts, as_of=date(2026, 9, 30))
     assert pretax.status == "fallback" and pretax.value == pytest.approx(21.73)
     assert "derived" in pretax.method and "2018" in pretax.method
-    assert adj.status == "ok" and figs["eps_diluted"].status == "ok"          # 1.33 / 21.73 = 6%: no flag
-    assert adj.value == pytest.approx(6.38 * (18.92 + 1.33 * (1 - 2.81 / 21.73)) / 18.92, rel=1e-3)
+    # one-offs = 21.73 - (23.06 - 5.10) = 3.77 of other income, 17% of pre-tax: flagged and stripped,
+    # while the 5.10 of interest stays in, so adjusted EPS ends up below reported
+    assert adj.status == "check" and figs["eps_diluted"].status == "check"
+    assert adj.value == pytest.approx(6.38 * (18.92 - 3.77 * (1 - 2.81 / 21.73)) / 18.92, rel=1e-3)
+    assert adj.value < 6.38
+
+
+# --- a filer that switches tags mid-year ------------------------------------------------
+
+def test_resolve_flow_bridges_equivalent_tags_when_a_filer_switches_tags():
+    # Salesforce FY27: FY26 interest under InterestExpenseDebt, FY27 year-to-date under InterestExpenseNonoperating
+    old, new = "InterestExpenseDebt", "InterestExpenseNonoperating"
+    facts = {
+        old: [flow(old, 324.0, date(2025, 2, 1), date(2026, 1, 31), form="10-K"),
+              flow(old, 202.0, date(2025, 2, 1), date(2025, 10, 31))],
+        new: [flow(new, 1257.0, date(2026, 2, 1), date(2026, 10, 31)),
+              flow(new, 202.0, date(2025, 2, 1), date(2025, 10, 31))],
+    }
+    fig = resolve_flow(T.INTEREST_EXPENSE, facts, as_of=date(2026, 10, 31))
+    assert fig.value == pytest.approx(324.0 + 1257.0 - 202.0)
+    assert fig.status == "fallback" and "bridged across equivalent tags" in fig.note
+    assert old in fig.tag and new in fig.tag and fig.period_end == date(2026, 10, 31)
+
+
+def test_resolve_flow_does_not_pool_tags_when_one_tag_covers_the_window():
+    a, b = T.REVENUE.candidates[0], T.REVENUE.candidates[1]
+    facts = {a: _ltm_set(a, 2026, 1000.0, 300.0, 250.0),            # complete on its own
+             b: _ltm_set(b, 2026, 900.0, 280.0, 230.0)}             # a narrower revenue concept: never mixed in
+    fig = resolve_flow(T.REVENUE, facts, as_of=date(2026, 8, 31))
+    assert fig.tag == a and fig.value == pytest.approx(1050.0) and fig.status == "ok"

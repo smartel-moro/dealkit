@@ -254,9 +254,10 @@ def _write_notes(ws, start_row: int, warnings: Optional[list[str]] = None) -> No
         "Diluted shares = Yahoo Finance basic shares outstanding x (diluted / basic weighted-average shares "
         "from the latest filing); an approximation, not a treasury-stock-method build. LTM EPS is summed from "
         "reported diluted EPS figures.",
-        "Adj. EPS strips non-operating items (pre-tax income - EBIT) from net income at the effective tax rate. "
-        "When those items exceed 10% of pre-tax income the EPS cells are flagged: the reported P/E is then on "
-        "one-off gains or losses, and Adj. P/E is the comparable figure.",
+        "Adj. EPS strips one-off non-operating items from net income at the effective tax rate: one-offs = "
+        "pre-tax income - (EBIT - interest expense), so interest, a recurring cost, stays in. When one-offs exceed "
+        "10% of pre-tax income the EPS cells are flagged: the reported P/E then rides on gains or losses that do "
+        "not recur, and Adj. P/E is the comparable figure.",
     ]
     notes += [f"Skipped: {w}" for w in (warnings or [])]
     for i, text in enumerate(notes):
@@ -367,8 +368,9 @@ def _write_tagmap_sheet(ws) -> None:
         ("shares_diluted", "Diluted shares (approx.)", "Derived",
          "Yahoo basic shares outstanding x (shares_diluted_wa / shares_basic_wa) for the latest period", ""),
         ("adjusted_eps", "Adj. diluted EPS", "Derived",
-         "eps_diluted x (net_income - (pretax_income - operating_income) x (1 - income_tax / pretax_income)) / net_income; "
-         "flagged 'check' when non-operating items exceed 10% of pre-tax income", ""),
+         "one_offs = pretax_income - (operating_income - interest_expense); "
+         "eps_diluted x (net_income - one_offs x (1 - income_tax / pretax_income)) / net_income; "
+         "flagged 'check' when one_offs exceed 10% of pre-tax income", ""),
     ]
     for row in composites:
         for c, v in enumerate(row, start=1):

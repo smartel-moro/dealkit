@@ -99,6 +99,12 @@ INCOME_TAX = TagSpec(
     "income_tax", "Income tax expense", "USD", "flow",
     ("IncomeTaxExpenseBenefit",),
 )
+INTEREST_EXPENSE = TagSpec(
+    "interest_expense", "Interest expense", "USD", "flow",
+    ("InterestExpenseNonoperating", "InterestExpense", "InterestExpenseDebt"),
+    equivalent=3,
+    note="Recurring cost of the capital structure: kept in adjusted EPS, not stripped as a one-off.",
+)
 SHARES_DILUTED_WA = TagSpec(
     "shares_diluted_wa", "Diluted weighted-average shares", "shares", "flow",
     ("WeightedAverageNumberOfDilutedSharesOutstanding",),
@@ -182,7 +188,7 @@ DEBT_CURRENT_CATCHALL = TagSpec(
 
 FLOW_SPECS: tuple[TagSpec, ...] = (
     REVENUE, OPERATING_INCOME, DEPRECIATION_AMORTIZATION, DEPRECIATION_ONLY,
-    AMORTIZATION_ONLY, NET_INCOME, EPS_DILUTED, PRETAX_INCOME, INCOME_TAX,
+    AMORTIZATION_ONLY, NET_INCOME, EPS_DILUTED, PRETAX_INCOME, INCOME_TAX, INTEREST_EXPENSE,
     SHARES_DILUTED_WA, SHARES_BASIC_WA,
 )
 INSTANT_SPECS: tuple[TagSpec, ...] = (
