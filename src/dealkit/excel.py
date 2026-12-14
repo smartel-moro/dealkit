@@ -29,6 +29,7 @@ from openpyxl import Workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.indexed_list import IndexedList
 
 from . import __version__
 from . import tags as T
@@ -356,11 +357,20 @@ def _write_tagmap_sheet(ws) -> None:
 
 # --- entry point -----------------------------------------------------------------------
 
+def _set_default_font(wb: Workbook, font: Font) -> None:
+    """Make ``font`` the workbook default (the "Normal" style), so empty cells
+    and Excel's font box agree with the Arial used everywhere else, instead of
+    openpyxl's Calibri 11. Must run before any cell is styled."""
+    wb._fonts = IndexedList([font])
+    wb._named_styles["Normal"].font = font
+
+
 def write_comps_workbook(target: CompanyData, peers: list[CompanyData], path: Path,
                          source_rows: Optional[dict[str, list[Figure]]] = None,
                          market_as_of: Optional[str] = None,
                          generated: Optional[date] = None) -> Path:
     wb = Workbook()
+    _set_default_font(wb, _font())
     _write_comps_sheet(wb.active, target, peers, market_as_of, generated or date.today())
     _write_sources_sheet(wb.create_sheet(), [target, *peers], source_rows)
     _write_tagmap_sheet(wb.create_sheet())

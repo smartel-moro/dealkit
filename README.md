@@ -61,12 +61,16 @@ git clone https://github.com/smartel-moro/dealkit && cd dealkit
 uv sync                      # or: python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
 ```
 
-The SEC asks every EDGAR client to identify itself with a contact email in the
-`User-Agent` header. The default is the author's; set your own:
+The SEC requires every EDGAR client to identify itself with a `User-Agent`
+header that includes a contact email. dealkit ships no default and will not
+run without one, so set it once (and add the line to `~/.zshrc` to keep it):
 
 ```bash
 export DEALKIT_USER_AGENT="dealkit/0.1 (you@example.com)"
 ```
+
+Without it, `dealkit comps` stops immediately and prints these instructions.
+You can also pass `--user-agent "..."` on a single run.
 
 Then:
 
@@ -172,8 +176,8 @@ dealkit/
 │   ├── excel.py        # openpyxl writer: Comps / Sources / Tag Map
 │   ├── models.py       # Fact, Figure (with provenance), CompanyData
 │   ├── cache.py        # JSON file cache with TTL
-│   └── config.py       # User-Agent and TTLs
-├── tests/              # 70 tests, no network needed
+│   └── config.py       # User-Agent resolution (env var, required) and cache TTLs
+├── tests/              # 78 tests, no network needed
 └── docs/
 ```
 
@@ -188,7 +192,8 @@ summary stats), the LTM bridge on synthetic facts (June and 52/53-week
 fiscal years, restatements, prior-year anchoring, each fallback), tag
 resolution and the debt / cash / D&A composites, companyfacts parsing, the
 workbook (formulas reference the right cells, colours, formats, flags,
-peer-only statistics, Sources rows) and CLI argument parsing. Nothing in the
+peer-only statistics, Sources rows, Arial default font), the User-Agent
+requirement and CLI argument parsing. Nothing in the
 tests touches the network.
 
 ## Known simplifications

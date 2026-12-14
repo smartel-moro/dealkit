@@ -131,3 +131,10 @@ def test_column_spec_is_consistent():
     keys = [c.key for c in COLUMNS]
     assert len(keys) == len(set(keys))
     assert keys[0] == "company" and keys[-1] == "flags"
+
+
+def test_workbook_default_font_is_arial(workbook):
+    ws = workbook["Comps"]
+    assert workbook._fonts[0].name == "Arial"          # stylesheet default font
+    assert ws["A40"].font.name == "Arial"              # an unstyled cell inherits it
+    assert workbook._named_styles["Normal"].font.name == "Arial"

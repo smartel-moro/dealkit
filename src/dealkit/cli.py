@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.table import Table
 
 from . import __version__
+from . import config
 from . import tags as T
 from .cache import Cache
 from .comps import run_comps, summary_row
@@ -99,19 +100,25 @@ def comps(
     out: Optional[Path] = typer.Option(None, "--out", "-o",
                                        help="Output .xlsx path. Default: comps_<TARGET>_<YYYYMMDD>.xlsx"),
     no_cache: bool = typer.Option(False, "--no-cache", help="Ignore cached API responses (still writes them)."),
-    user_agent: Optional[str] = typer.Option(None, "--user-agent", envvar="DEALKIT_USER_AGENT",
-                                             help="EDGAR User-Agent, e.g. 'myapp/1.0 (you@example.com)'."),
+    user_agent: Optional[str] = typer.Option(None, "--user-agent", envvar=config.USER_AGENT_ENV,
+                                             help="EDGAR User-Agent with your email, e.g. "
+                                                  f"'{config.USER_AGENT_EXAMPLE}'. Required."),
 ):
     """Build a trading comps sheet for TARGET against its PEERS."""
     peer_list = parse_peers(peers, ctx.args)
     if not peer_list:
         err.print("[red]Give at least one peer:[/red] dealkit comps MSFT --peers GOOGL AAPL")
         raise typer.Exit(code=2)
+    try:
+        ua = config.user_agent(user_agent)
+    except config.MissingUserAgent as exc:
+        err.print(f"[red]No EDGAR User-Agent configured.[/red]\n{exc}", highlight=False)
+        raise typer.Exit(code=2)
 
     cache = Cache(enabled=not no_cache)
     try:
         with console.status("Starting...") as status:
-            result = run_comps(target, peer_list, cache=cache, user_agent=user_agent,
+            result = run_comps(target, peer_list, cache=cache, user_agent=ua,
                                on_progress=lambda msg: status.update(msg))
     except EdgarError as exc:
         err.print(f"[red]EDGAR error:[/red] {exc}")

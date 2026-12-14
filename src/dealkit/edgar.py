@@ -1,7 +1,8 @@
 """SEC EDGAR client: ticker -> CIK lookup and the XBRL companyfacts endpoint.
 
 Both endpoints are free and need no key, but the SEC requires a User-Agent
-identifying you (see ``config.user_agent``) and caps traffic at 10 req/s.
+identifying you with a contact email (``DEALKIT_USER_AGENT``; see
+``config.user_agent``) and caps traffic at 10 req/s.
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ class EdgarClient:
         self.cache = cache or Cache()
         self.session = requests.Session()
         self.session.headers.update({
-            "User-Agent": user_agent or config.user_agent(),
+            "User-Agent": config.user_agent(user_agent),
             "Accept-Encoding": "gzip, deflate",
         })
         self.min_interval = min_interval
