@@ -86,6 +86,29 @@ EPS_DILUTED = TagSpec(
     note="LTM EPS = FY EPS + current YTD EPS - prior YTD EPS (standard approximation).",
 )
 
+PRETAX_INCOME = TagSpec(
+    "pretax_income", "Pre-tax income", "USD", "flow",
+    (
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+    ),
+    equivalent=2,
+    note="Used with EBIT to measure non-operating items for the earnings-quality check.",
+)
+INCOME_TAX = TagSpec(
+    "income_tax", "Income tax expense", "USD", "flow",
+    ("IncomeTaxExpenseBenefit",),
+)
+SHARES_DILUTED_WA = TagSpec(
+    "shares_diluted_wa", "Diluted weighted-average shares", "shares", "flow",
+    ("WeightedAverageNumberOfDilutedSharesOutstanding",),
+    note="Latest reported period, not summed: used only as a ratio to basic.",
+)
+SHARES_BASIC_WA = TagSpec(
+    "shares_basic_wa", "Basic weighted-average shares", "shares", "flow",
+    ("WeightedAverageNumberOfSharesOutstandingBasic",),
+)
+
 # --- balance sheet (instants, latest) ---------------------------------------
 
 CASH_TOTAL = TagSpec(
@@ -159,7 +182,8 @@ DEBT_CURRENT_CATCHALL = TagSpec(
 
 FLOW_SPECS: tuple[TagSpec, ...] = (
     REVENUE, OPERATING_INCOME, DEPRECIATION_AMORTIZATION, DEPRECIATION_ONLY,
-    AMORTIZATION_ONLY, NET_INCOME, EPS_DILUTED,
+    AMORTIZATION_ONLY, NET_INCOME, EPS_DILUTED, PRETAX_INCOME, INCOME_TAX,
+    SHARES_DILUTED_WA, SHARES_BASIC_WA,
 )
 INSTANT_SPECS: tuple[TagSpec, ...] = (
     CASH_TOTAL, CASH_ONLY, SHORT_TERM_INVESTMENTS,

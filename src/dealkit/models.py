@@ -41,6 +41,7 @@ class Figure:
     ``status`` is one of:
       * ``ok``        first-choice tag found and period resolved
       * ``fallback``  a lower-priority tag or an approximation was used (see note)
+      * ``check``     the figure is as filed but needs judgment (earnings quality)
       * ``missing``   nothing usable in the filings; value is None
     """
     metric: str
@@ -70,9 +71,14 @@ class CompanyData:
     name: str
     cik: Optional[int]
     price: Figure
-    shares_outstanding: Figure
-    figures: dict[str, Figure]  # metric key -> Figure
+    shares_outstanding: Figure            # basic, from Yahoo
+    figures: dict[str, Figure]            # metric key -> Figure
     currency: str = "USD"
+    shares_diluted: Optional[Figure] = None  # basic x EDGAR dilution factor; falls back to basic
+
+    @property
+    def shares_for_market_cap(self) -> Figure:
+        return self.shares_diluted or self.shares_outstanding
 
     def value(self, metric: str) -> Optional[float]:
         fig = self.figures.get(metric)
@@ -87,9 +93,11 @@ class CompanyData:
     def flags(self) -> list[str]:
         """Human-readable data-quality flags for the sheet."""
         out: list[str] = []
-        for fig in [self.price, self.shares_outstanding, *self.figures.values()]:
+        for fig in [self.price, self.shares_for_market_cap, *self.figures.values()]:
             if fig.status == "missing":
                 out.append(f"{fig.label}: missing ({fig.note or 'no usable tag'})")
             elif fig.status == "fallback":
                 out.append(f"{fig.label}: {fig.note or 'fallback tag'}")
+            elif fig.status == "check" and fig.note:
+                out.append(f"{fig.label}: {fig.note}")
         return out

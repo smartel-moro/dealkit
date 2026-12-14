@@ -16,7 +16,9 @@ from . import tags as T
 from .cache import Cache
 from .comps import run_comps, summary_row
 from .edgar import EdgarError
+from .financials import UnsupportedFiler
 from .excel import write_comps_workbook
+from .recalc import SOFFICE_ENV, RecalcError, recalc_workbook
 
 app = typer.Typer(
     help="dealkit: trading comps from SEC EDGAR + Yahoo Finance, exported to a banker-style Excel sheet.",
@@ -63,7 +65,7 @@ def _print_summary(result) -> None:
                   box=box.SIMPLE_HEAD, padding=(0, 1))
     for col, justify in [("Ticker", "left"), ("LTM", "left"), ("EV", "right"), ("Revenue", "right"),
                          ("EBITDA", "right"), ("EV/Rev", "right"), ("EV/EBITDA", "right"), ("P/E", "right"),
-                         ("Growth", "right"), ("Margin", "right")]:
+                         ("Adj P/E", "right"), ("Growth", "right"), ("Margin", "right")]:
         table.add_column(col, justify=justify, no_wrap=True)
     for i, company in enumerate(result.companies):
         row = summary_row(company)
@@ -72,7 +74,7 @@ def _print_summary(result) -> None:
             row["ticker"], row["period_end"].strftime("%b-%y") if row["period_end"] else "n/a",
             _fmt_m(row["enterprise_value"]), _fmt_m(row["revenue"]),
             _fmt_m(row["ebitda"]), _fmt_x(row["ev_revenue"]), _fmt_x(row["ev_ebitda"]), _fmt_x(row["pe"]),
-            _fmt_pct(row["revenue_growth"]), _fmt_pct(row["ebitda_margin"]), style=style,
+            _fmt_x(row["adj_pe"]), _fmt_pct(row["revenue_growth"]), _fmt_pct(row["ebitda_margin"]), style=style,
         )
         if i == 0 and result.peers:
             table.add_section()
@@ -97,6 +99,8 @@ def comps(
     target: str = typer.Argument(..., help="Target company ticker, e.g. MSFT."),
     peers: Optional[List[str]] = typer.Option(None, "--peers", "-p",
                                               help="Peer tickers (space- or comma-separated, or repeat the flag)."),
+    no_recalc: bool = typer.Option(False, "--no-recalc",
+                                   help="Skip the LibreOffice pass that stores computed values in the file."),
     out: Optional[Path] = typer.Option(None, "--out", "-o",
                                        help="Output .xlsx path. Default: comps_<TARGET>_<YYYYMMDD>.xlsx"),
     no_cache: bool = typer.Option(False, "--no-cache", help="Ignore cached API responses (still writes them)."),
@@ -120,6 +124,9 @@ def comps(
         with console.status("Starting...") as status:
             result = run_comps(target, peer_list, cache=cache, user_agent=ua,
                                on_progress=lambda msg: status.update(msg))
+    except UnsupportedFiler as exc:
+        err.print(f"[red]{target.upper()}:[/red] {exc}")
+        raise typer.Exit(code=1)
     except EdgarError as exc:
         err.print(f"[red]EDGAR error:[/red] {exc}")
         raise typer.Exit(code=1)
@@ -133,9 +140,38 @@ def comps(
         raise typer.Exit(code=1)
 
     out = out or Path(f"comps_{result.target.ticker}_{date.today():%Y%m%d}.xlsx")
-    write_comps_workbook(result.target, result.peers, out, source_rows=result.sources,
+    write_comps_workbook(result.target, result.peers, out, source_rows=result.sources, warnings=result.warnings,
                          market_as_of=result.market_as_of)
     console.print(f"\n[green]Wrote[/green] {out}  (sheets: Comps, Sources, Tag Map)")
+    if not no_recalc:
+        _recalc(out)
+
+
+def _recalc(path: Path) -> None:
+    """Store computed values so previews and pandas see numbers, not blanks."""
+    try:
+        res = recalc_workbook(path)
+    except RecalcError as e:
+        console.print(f"[yellow]Recalc skipped:[/yellow] {e}")
+        return
+    console.print(("[green]" if res.ok else "[yellow]") + res.summary() + "[/]")
+
+
+@app.command()
+def recalc(
+    path: Path = typer.Argument(..., exists=True, dir_okay=False, help="Workbook to recalculate in place."),
+    soffice: Optional[str] = typer.Option(None, "--soffice", envvar=SOFFICE_ENV,
+                                          help="LibreOffice binary (auto-detected when omitted)."),
+):
+    """Fill in an .xlsx's cached formula values with a headless LibreOffice recalculation."""
+    try:
+        res = recalc_workbook(path, soffice=soffice)
+    except RecalcError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+    console.print(res.summary())
+    if res.errors:
+        raise typer.Exit(1)
 
 
 @app.command()

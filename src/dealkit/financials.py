@@ -34,6 +34,25 @@ FactsByTag = dict[str, list[Fact]]
 
 # --- parsing ------------------------------------------------------------------
 
+class UnsupportedFiler(ValueError):
+    """No us-gaap facts in 10-K / 10-Q filings: typically a foreign private issuer
+    reporting under IFRS on Form 20-F / 40-F, which dealkit does not read yet."""
+
+
+def describe_filer(payload: dict) -> str:
+    """'taxonomies: ifrs-full; forms: 20-F' for an UnsupportedFiler message."""
+    from collections import Counter
+    facts = payload.get("facts", {})
+    taxonomies = sorted(k for k in facts if k not in ("dei", "ffd", "ecd"))   # cover-page / fee / comp noise
+    forms = Counter(
+        e.get("form") for tax in facts.values() for body in tax.values()
+        for entries in body.get("units", {}).values() for e in entries
+    )
+    total = sum(forms.values()) or 1
+    top = ", ".join(str(f) for f, n in forms.most_common(3) if n >= 0.02 * total)
+    return f"taxonomies: {', '.join(taxonomies) or 'none'}; forms: {top or 'none'}"
+
+
 def parse_companyfacts(payload: dict) -> FactsByTag:
     """Flatten EDGAR's companyfacts JSON into ``{tag: [Fact, ...]}``.
 
@@ -200,6 +219,19 @@ def _twelve_month_label(f: Fact) -> str:
     return f"Trailing twelve months to {f.end} as reported in {f.form} (filed {f.filed})"
 
 
+def latest_period_fact(facts: list[Fact], as_of: Optional[date] = None) -> Optional[Fact]:
+    """The most recent discrete-period duration fact (shortest duration ending
+    at the latest period end). For averages such as weighted share counts,
+    which must not be summed into an LTM."""
+    flows = _dedupe([f for f in facts if not f.is_instant])
+    if not flows:
+        return None
+    E = _pick_period_end(sorted({f.end for f in flows}), as_of)
+    if E is None or _stale(E, as_of):
+        return None
+    return min((f for f in flows if f.end == E), key=lambda f: (f.duration_days, -f.filed.toordinal()))
+
+
 # --- instants -----------------------------------------------------------------------
 
 def latest_instant(facts: list[Fact], at: Optional[date] = None) -> Optional[Fact]:
@@ -225,21 +257,39 @@ def _missing(spec: T.TagSpec, extra: str = "") -> Figure:
     return Figure(spec.metric, spec.label, None, spec.unit, status="missing", note=note)
 
 
+MAX_STALE_DAYS = 400   # an anchored figure may lag the anchor by one fiscal year (annual-only tags), no more
+
+
+def _stale(end: date, as_of: Optional[date]) -> bool:
+    return as_of is not None and (as_of - end).days > MAX_STALE_DAYS
+
+
 def resolve_flow(spec: T.TagSpec, facts: FactsByTag, as_of: Optional[date] = None) -> Figure:
     """LTM figure for a flow metric, trying each candidate tag in order.
 
-    The freshest period wins; ties go to the higher-priority tag.
+    The freshest period wins; ties go to the higher-priority tag. With an
+    ``as_of`` anchor, a tag whose latest data ends more than a fiscal year
+    before it is ignored: a filer that stopped using a tag (Oracle dropped its
+    pre-tax income tag in 2018) must not contribute a years-old number.
     """
     found: list[tuple[int, str, LTMResult]] = []
+    stale: list[str] = []
     for i, tag in enumerate(spec.candidates):
         tag_facts = facts.get(tag)
         if not tag_facts:
             continue
         res = ltm(tag_facts, as_of=as_of)
-        if res is not None:
-            found.append((i, tag, res))
+        if res is None:
+            continue
+        if _stale(res.end, as_of):
+            stale.append(f"{tag} (latest {res.end})")
+            continue
+        found.append((i, tag, res))
     if not found:
-        return _missing(spec)
+        fig = _missing(spec)
+        if stale:
+            fig.note += f"; stale data ignored: {', '.join(stale)}"
+        return fig
 
     i, tag, res = max(found, key=lambda t: (t[2].end, not t[2].approximate, -t[0]))
     is_fallback_tag = i >= spec.equivalent
@@ -248,6 +298,10 @@ def resolve_flow(spec: T.TagSpec, facts: FactsByTag, as_of: Optional[date] = Non
         notes.append(f"fallback tag {tag} (preferred: {spec.candidates[0]})")
     if res.approximate:
         notes.append("LTM bridge unavailable; latest fiscal-year figure used")
+    behind = as_of is not None and not _near(res.end, as_of)
+    if behind:
+        notes.append(f"period ends {res.end}, {(as_of - res.end).days} days before the LTM window ({as_of}); "
+                     "the tag is missing from the latest filings")
     if spec.note:
         notes.append(spec.note)
     return Figure(
@@ -256,7 +310,7 @@ def resolve_flow(spec: T.TagSpec, facts: FactsByTag, as_of: Optional[date] = Non
         forms=sorted({c.form for c in res.components}),
         filed=sorted({c.filed for c in res.components}),
         accns=sorted({c.accn for c in res.components}),
-        status="fallback" if (is_fallback_tag or res.approximate) else "ok",
+        status="fallback" if (is_fallback_tag or res.approximate or behind) else "ok",
         note="; ".join(notes),
     )
 
@@ -397,6 +451,106 @@ def resolve_cash(facts: FactsByTag) -> tuple[Figure, list[Figure]]:
                       "no short-term investments tag found; cash & equivalents only"), [cash]
 
 
+# --- dilution and earnings quality -----------------------------------------------------------
+
+def resolve_dilution(facts: FactsByTag, as_of: Optional[date] = None) -> Figure:
+    """Diluted / basic weighted-average shares for the latest reported period.
+
+    Applied to Yahoo's current basic share count, this approximates diluted
+    shares outstanding without a treasury-stock-method build.
+    """
+    label = "Dilution factor (diluted / basic weighted-average shares)"
+    dil = latest_period_fact(facts.get(T.SHARES_DILUTED_WA.candidates[0], []), as_of)
+    bas = latest_period_fact(facts.get(T.SHARES_BASIC_WA.candidates[0], []), as_of)
+    if dil is None or bas is None or bas.value <= 0 or dil.end != bas.end:
+        return Figure("dilution_factor", label, None, "x", status="missing",
+                      note="no diluted and basic weighted-average share counts for the same period")
+    factor = dil.value / bas.value
+    if not 0.97 <= factor <= 1.15:
+        return Figure("dilution_factor", label, None, "x", status="missing",
+                      note=f"implausible diluted/basic ratio {factor:.3f}; ignored")
+    return Figure(
+        metric="dilution_factor", label=label, value=round(factor, 6), unit="x",
+        tag=f"{dil.tag} / {bas.tag}", period_start=dil.start, period_end=dil.end,
+        method=f"{dil.value:,.0f} / {bas.value:,.0f} for {dil.start}..{dil.end} ({dil.form} filed {dil.filed})",
+        forms=[dil.form], filed=[dil.filed], accns=sorted({dil.accn, bas.accn}), status="ok",
+    )
+
+
+QUALITY_THRESHOLD = 0.10  # non-operating items above this share of pre-tax income get flagged
+
+
+def resolve_adjusted_eps(figures: dict[str, Figure], facts: FactsByTag,
+                         as_of: Optional[date] = None) -> tuple[Figure, Figure, Figure]:
+    """Adjusted EPS = reported diluted EPS with non-operating items stripped out.
+
+    Non-operating items are measured as pre-tax income - operating income and
+    removed at the effective tax rate. When they exceed ``QUALITY_THRESHOLD``
+    of pre-tax income, both the reported EPS and the adjusted EPS are marked
+    ``check`` so the P/E gets a visible flag (Alphabet's 2026 investment gains
+    are the motivating case). Returns (adjusted_eps, pretax_income, income_tax).
+    """
+    pretax = resolve_flow(T.PRETAX_INCOME, facts, as_of=as_of)
+    tax = resolve_flow(T.INCOME_TAX, facts, as_of=as_of)
+    ebit, ni, eps = figures["operating_income"], figures["net_income"], figures["eps_diluted"]
+    label = "Adj. diluted EPS (ex non-operating items)"
+
+    if pretax.value is None and ni.value is not None and tax.value is not None and ni.period_end == tax.period_end:
+        why = pretax.note
+        pretax = Figure(
+            metric="pretax_income", label=T.PRETAX_INCOME.label, value=round(ni.value + tax.value, 6), unit="USD",
+            tag=f"{ni.tag} + {tax.tag}", period_start=ni.period_start, period_end=ni.period_end,
+            method=f"derived: net income {ni.value:,.0f} + income tax {tax.value:,.0f} (no usable pre-tax tag: {why})",
+            forms=sorted(set(ni.forms + tax.forms)), filed=sorted(set(ni.filed + tax.filed)),
+            accns=sorted(set(ni.accns + tax.accns)), status="fallback",
+            note="pre-tax income derived as net income + income tax expense; ignores NCI and discontinued operations",
+        )
+
+    if any(f.value is None for f in (pretax, ebit, ni, eps)):
+        return Figure("adjusted_eps", label, None, "USD/shares", status="missing",
+                      note="pre-tax income, EBIT, net income or EPS missing; cannot adjust"), pretax, tax
+    if ni.value <= 0:
+        return Figure("adjusted_eps", label, None, "USD/shares", status="missing",
+                      note="net income is not positive; adjusted EPS not meaningful"), pretax, tax
+
+    nonop = pretax.value - ebit.value
+    share = abs(nonop) / abs(pretax.value) if pretax.value else 0.0
+    if tax.value is not None and pretax.value > 0 and 0 <= tax.value / pretax.value <= 0.5:
+        etr, etr_note = tax.value / pretax.value, "effective rate"
+    else:
+        etr, etr_note = 0.21, "statutory 21% assumed: effective rate unavailable or implausible"
+    adj_ni = ni.value - nonop * (1 - etr)
+    adj_eps = eps.value * adj_ni / ni.value
+    flagged = share > QUALITY_THRESHOLD
+
+    method = (f"non-operating items = pre-tax {pretax.value:,.0f} - EBIT {ebit.value:,.0f} = {nonop:,.0f} "
+              f"({share:.0%} of pre-tax income); tax rate {etr:.1%} ({etr_note}); "
+              f"adj. net income = {ni.value:,.0f} - {nonop:,.0f} x (1 - {etr:.3f}) = {adj_ni:,.0f}; "
+              f"adj. EPS = reported {eps.value:.2f} x {adj_ni:,.0f} / {ni.value:,.0f}")
+    fig = Figure(
+        metric="adjusted_eps", label=label, value=round(adj_eps, 4), unit="USD/shares",
+        tag=f"derived from {eps.tag}, {ni.tag}, {ebit.tag}, {pretax.tag}, {tax.tag or 'n/a'}",
+        period_start=eps.period_start, period_end=eps.period_end, method=method,
+        forms=sorted(set(eps.forms + pretax.forms)), filed=sorted(set(eps.filed + pretax.filed)),
+        accns=sorted(set(eps.accns + pretax.accns)),
+        status="check" if flagged else "ok",
+    )
+    if flagged:
+        eps.status = "check"
+        if eps.note:                      # keep the LTM-EPS methodology, but in the method column
+            eps.method = f"{eps.method}; {eps.note}"
+        eps.note = (f"earnings quality: non-operating items are {share:.0%} of pre-tax income "
+                    f"({_short_money(nonop)} of {_short_money(pretax.value)}); the reported P/E includes them, "
+                    "compare Adj. P/E")
+    return fig, pretax, tax
+
+
+def _short_money(v: float) -> str:
+    a = abs(v)
+    s = f"${a/1e9:,.1f}B" if a >= 1e9 else f"${a/1e6:,.1f}M" if a >= 1e6 else f"${a:,.0f}"
+    return f"-{s}" if v < 0 else s
+
+
 # --- assembly -----------------------------------------------------------------------------
 
 def assemble_figures(facts: FactsByTag) -> tuple[dict[str, Figure], list[Figure]]:
@@ -428,6 +582,11 @@ def assemble_figures(facts: FactsByTag) -> tuple[dict[str, Figure], list[Figure]
     figures["depreciation_amortization"] = da
     figures["net_income"] = resolve_flow(T.NET_INCOME, facts, as_of=anchor)
     figures["eps_diluted"] = resolve_flow(T.EPS_DILUTED, facts, as_of=anchor)
+    adj_eps, pretax, tax = resolve_adjusted_eps(figures, facts, as_of=anchor)
+    figures["adjusted_eps"] = adj_eps
+    figures["pretax_income"] = pretax
+    figures["income_tax"] = tax
+    figures["dilution_factor"] = resolve_dilution(facts, as_of=anchor)
 
     debt, debt_parts = resolve_total_debt(facts)
     cash, cash_parts = resolve_cash(facts)

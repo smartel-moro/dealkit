@@ -9,6 +9,15 @@ from tests.test_excel import company
 runner = CliRunner()
 
 
+class FakeRecalc:
+    formulas = filled = 3
+    errors: dict = {}
+    ok = True
+
+    def summary(self):
+        return "Recalculated 3/3 formulas with LibreOffice"
+
+
 def test_parse_peers_accepts_space_comma_and_repeated_forms():
     assert cli.parse_peers(["GOOGL"], ["AAPL", "AMZN", "META"]) == ["GOOGL", "AAPL", "AMZN", "META"]
     assert cli.parse_peers(["googl,aapl"], []) == ["GOOGL", "AAPL"]
@@ -26,13 +35,15 @@ def test_comps_command_passes_space_separated_peers_and_writes_file(monkeypatch,
         return CompsResult(target=company("MSFT", "Microsoft"),
                            peers=[company(p, p) for p in peers], market_as_of="2026-12-13T20:00+00:00")
 
-    def fake_write(target, peers, path, source_rows=None, market_as_of=None, generated=None):
+    def fake_write(target, peers, path, **kwargs):
+        captured["warnings"] = kwargs.get("warnings")
         captured["path"] = Path(path)
         Path(path).write_bytes(b"xlsx")
         return Path(path)
 
     monkeypatch.setattr(cli, "run_comps", fake_run)
     monkeypatch.setattr(cli, "write_comps_workbook", fake_write)
+    monkeypatch.setattr(cli, "recalc_workbook", lambda p, **kw: FakeRecalc())
     out = tmp_path / "comps.xlsx"
     res = runner.invoke(cli.app, ["comps", "MSFT", "--peers", "GOOGL", "AAPL", "AMZN", "META", "--out", str(out)])
     assert res.exit_code == 0, res.output

@@ -156,3 +156,32 @@ def test_only_flagged_inputs_carry_comments(workbook):
     assert ws[f"{C('da')}8"].comment is not None
     total = sum(1 for row in ws.iter_rows() for c in row if c.comment is not None)
     assert total == 2
+
+
+def test_check_status_cells_get_comment_and_adj_pe_column(tmp_path):
+    from openpyxl import load_workbook
+    from dealkit.excel import write_comps_workbook
+    t = company("T", "Target")
+    t.figures["eps_diluted"].status = "check"
+    t.figures["eps_diluted"].note = "earnings quality: non-operating items are 45% of pre-tax income"
+    t.figures["adjusted_eps"] = fig("adjusted_eps", "Adj. diluted EPS", 10.5, "USD/shares", status="check")
+    p = tmp_path / "c.xlsx"
+    write_comps_workbook(t, [company("PA", "Peer A")], p)
+    ws = load_workbook(p)["Comps"]
+    assert ws[f"{C('eps')}6"].comment is not None and "45%" in ws[f"{C('eps')}6"].comment.text
+    assert ws[f"{C('adj_eps')}6"].value == 10.5
+    assert ws[f"{C('adj_pe')}6"].value.startswith("=IFERROR(IF(")
+    assert C("adj_eps") in ws[f"{C('adj_pe')}6"].value
+    headers = [c.value for c in ws[5]]
+    assert "Adj. P / E" in headers and "Diluted Shares (M)" in headers
+
+
+def test_skipped_peers_are_listed_in_the_notes(tmp_path):
+    from openpyxl import load_workbook
+    from dealkit.excel import write_comps_workbook
+    p = tmp_path / "w.xlsx"
+    write_comps_workbook(company("T", "Target"), [company("PA", "Peer A")], p,
+                         warnings=["SAP: skipped (no us-gaap facts in 10-K/10-Q filings)"])
+    ws = load_workbook(p)["Comps"]
+    texts = [c.value for row in ws.iter_rows(min_col=1, max_col=1) for c in row if isinstance(c.value, str)]
+    assert any(t.startswith("Skipped: SAP: skipped (no us-gaap") for t in texts)

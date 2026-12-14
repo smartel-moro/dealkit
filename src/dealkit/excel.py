@@ -74,8 +74,8 @@ COLUMNS: tuple[Column, ...] = (
     Column("ticker", "Ticker", "", "text", None, 8),
     Column("period", "LTM Period", "", "text", None, 11),
     Column("price", "Share Price", "Market Data", "input", FMT_PRICE, 11, metric="price"),
-    Column("shares", "Shares Out. (M)", "Market Data", "input", FMT_SHARES_M, 13,
-           metric="shares_outstanding", scale=1e6),
+    Column("shares", "Diluted Shares (M)", "Market Data", "input", FMT_SHARES_M, 16,
+           metric="shares_diluted", scale=1e6),
     Column("market_cap", "Market Cap ($M)", "Market Data", "formula", FMT_USD_M, 15,
            '=IFERROR({price}{r}*{shares}{r},"n/a")', stats=True),
     Column("debt", "Total Debt ($M)", "EV Bridge", "input", FMT_USD_M, 14, metric="total_debt", scale=1e6),
@@ -95,12 +95,15 @@ COLUMNS: tuple[Column, ...] = (
     Column("net_income", "Net Income ($M)", "LTM Financials", "input", FMT_USD_M, 14,
            metric="net_income", scale=1e6),
     Column("eps", "Diluted EPS", "LTM Financials", "input", FMT_EPS, 11, metric="eps_diluted"),
+    Column("adj_eps", "Adj. EPS", "LTM Financials", "input", FMT_EPS, 11, metric="adjusted_eps"),
     Column("ev_revenue", "EV / Revenue", "Valuation Multiples", "formula", FMT_X, 12,
            '=IFERROR(IF({revenue}{r}<=0,"NM",{ev}{r}/{revenue}{r}),"n/a")', stats=True),
     Column("ev_ebitda", "EV / EBITDA", "Valuation Multiples", "formula", FMT_X, 12,
            '=IFERROR(IF({ebitda}{r}<=0,"NM",{ev}{r}/{ebitda}{r}),"n/a")', stats=True),
     Column("pe", "P / E", "Valuation Multiples", "formula", FMT_X, 10,
            '=IFERROR(IF({eps}{r}<=0,"NM",{price}{r}/{eps}{r}),"n/a")', stats=True),
+    Column("adj_pe", "Adj. P / E", "Valuation Multiples", "formula", FMT_X, 11,
+           '=IFERROR(IF({adj_eps}{r}<=0,"NM",{price}{r}/{adj_eps}{r}),"n/a")', stats=True),
     Column("growth", "Revenue Growth", "Operating Metrics", "formula", FMT_PCT, 13,
            '=IFERROR(IF({prior_revenue}{r}<=0,"NM",{revenue}{r}/{prior_revenue}{r}-1),"n/a")', stats=True),
     Column("margin", "EBITDA Margin", "Operating Metrics", "formula", FMT_PCT, 13,
@@ -130,12 +133,15 @@ def _figure_for(company: CompanyData, col: Column) -> Optional[Figure]:
         return company.price
     if col.metric == "shares_outstanding":
         return company.shares_outstanding
+    if col.metric == "shares_diluted":
+        return company.shares_for_market_cap
     return company.figures.get(col.metric) if col.metric else None
 
 
 # --- Comps sheet ---------------------------------------------------------------------
 
 def _write_company_row(ws, row: int, company: CompanyData, is_target: bool) -> None:
+    ws.row_dimensions[row].height = 15.75
     fill = FILL_TARGET if is_target else None
     period_end = company.ltm_period_end
     for col in COLUMNS:
@@ -150,8 +156,9 @@ def _write_company_row(ws, row: int, company: CompanyData, is_target: bool) -> N
             cell.font = _font(bold=is_target, italic=(col.key == "flags"),
                               color=GREY if col.key == "flags" else BLACK,
                               size=8 if col.key == "flags" else 10)
-            cell.alignment = Alignment(horizontal="left", vertical="center",
-                                       wrap_text=(col.key == "flags"))
+            # flags never wrap: the text overflows to the right (nothing sits there),
+            # so a long flag cannot make Excel auto-fit the row taller than its neighbours
+            cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=False)
         elif col.kind == "input":
             fig = _figure_for(company, col)
             if fig is None or fig.value is None:
@@ -164,11 +171,11 @@ def _write_company_row(ws, row: int, company: CompanyData, is_target: bool) -> N
                 cell.value = fig.value / col.scale
                 cell.font = _font(BLUE, bold=is_target)
                 cell.number_format = col.fmt
-                if fig.status == "fallback":
+                if fig.status in ("fallback", "check"):
                     # Only flagged cells get a comment, so a red triangle means
                     # "check this". Provenance for every figure is in Sources.
                     cell.comment = Comment(
-                        f"{fig.label} [fallback] tag: {fig.tag}\n{fig.method}\n{fig.note}".strip(),
+                        f"{fig.label} [{fig.status}] {fig.tag}\n{fig.method}\n{fig.note}".strip(),
                         "dealkit")
         else:  # formula
             cell.value = _formula(col, row)
@@ -234,7 +241,7 @@ def _write_stats(ws, first_peer_row: int, last_peer_row: int, start_row: int) ->
     return start_row + len(rows)
 
 
-def _write_notes(ws, start_row: int) -> None:
+def _write_notes(ws, start_row: int, warnings: Optional[list[str]] = None) -> None:
     notes = [
         "Legend: blue = hardcoded input pulled from SEC EDGAR (financials) or Yahoo Finance (price, shares); "
         "black = Excel formula. Target row highlighted; summary rows cover peers only.",
@@ -244,16 +251,22 @@ def _write_notes(ws, start_row: int) -> None:
         "preferred stock, minority interest or operating leases.",
         "EBITDA = Operating Income (EBIT) + Depreciation & Amortization (cash-flow add-back). "
         "LTM = latest fiscal year + current year-to-date - prior-year year-to-date.",
-        "Shares outstanding are basic (Yahoo Finance), not diluted. LTM EPS is summed from reported "
-        "diluted EPS figures (standard approximation).",
+        "Diluted shares = Yahoo Finance basic shares outstanding x (diluted / basic weighted-average shares "
+        "from the latest filing); an approximation, not a treasury-stock-method build. LTM EPS is summed from "
+        "reported diluted EPS figures.",
+        "Adj. EPS strips non-operating items (pre-tax income - EBIT) from net income at the effective tax rate. "
+        "When those items exceed 10% of pre-tax income the EPS cells are flagged: the reported P/E is then on "
+        "one-off gains or losses, and Adj. P/E is the comparable figure.",
     ]
+    notes += [f"Skipped: {w}" for w in (warnings or [])]
     for i, text in enumerate(notes):
         cell = ws.cell(row=start_row + i, column=1, value=text)
         cell.font = _font(GREY, italic=True, size=8)
 
 
 def _write_comps_sheet(ws, target: CompanyData, peers: list[CompanyData],
-                       market_as_of: Optional[str], generated: date) -> None:
+                       market_as_of: Optional[str], generated: date,
+                       warnings: Optional[list[str]] = None) -> None:
     ws.title = "Comps"
     _write_headers(ws, target, market_as_of, generated)
     _write_company_row(ws, FIRST_ROW, target, is_target=True)
@@ -263,7 +276,7 @@ def _write_comps_sheet(ws, target: CompanyData, peers: list[CompanyData],
     for col in COLUMNS:
         ws.cell(row=HEADER_ROW, column=_INDEX[col.key]).border = Border(bottom=THIN)
     next_row = _write_stats(ws, first_peer, last_peer, last_peer + 2)
-    _write_notes(ws, next_row + 1)
+    _write_notes(ws, next_row + 1, warnings)
     ws.freeze_panes = ws.cell(row=FIRST_ROW, column=_INDEX["price"])
     ws.sheet_view.showGridLines = False
 
@@ -288,6 +301,8 @@ def _write_sources_sheet(ws, companies: list[CompanyData],
     for company in companies:
         rows = [company.price, company.shares_outstanding]
         extra = (source_rows or {}).get(company.ticker)
+        if company.shares_diluted is not None and not (extra and company.shares_diluted in extra):
+            rows.append(company.shares_diluted)
         rows += extra if extra else list(company.figures.values())
         for fig in rows:
             link = None
@@ -306,7 +321,8 @@ def _write_sources_sheet(ws, companies: list[CompanyData],
             ]
             for c, v in enumerate(values, start=1):
                 cell = ws.cell(row=r, column=c, value=v)
-                cell.font = _font(size=9, color=RED if fig.status == "missing" else BLACK)
+                cell.font = _font(size=9, color=RED if fig.status == "missing"
+                                  else "FFC65911" if fig.status == "check" else BLACK)
                 if c == 4 and isinstance(v, (int, float)):
                     cell.number_format = "#,##0.00" if fig.unit != "USD" else "#,##0"
                     cell.font = _font(BLUE, size=9)
@@ -348,6 +364,11 @@ def _write_tagmap_sheet(ws) -> None:
         ("depreciation_amortization", "D&A", "Composite",
          "depreciation_amortization, else depreciation_only + amortization_only, else depreciation_only", ""),
         ("prior_revenue", "Revenue (prior-year LTM)", "Derived", "revenue LTM re-run as of one year earlier", ""),
+        ("shares_diluted", "Diluted shares (approx.)", "Derived",
+         "Yahoo basic shares outstanding x (shares_diluted_wa / shares_basic_wa) for the latest period", ""),
+        ("adjusted_eps", "Adj. diluted EPS", "Derived",
+         "eps_diluted x (net_income - (pretax_income - operating_income) x (1 - income_tax / pretax_income)) / net_income; "
+         "flagged 'check' when non-operating items exceed 10% of pre-tax income", ""),
     ]
     for row in composites:
         for c, v in enumerate(row, start=1):
@@ -371,10 +392,11 @@ def _set_default_font(wb: Workbook, font: Font) -> None:
 def write_comps_workbook(target: CompanyData, peers: list[CompanyData], path: Path,
                          source_rows: Optional[dict[str, list[Figure]]] = None,
                          market_as_of: Optional[str] = None,
-                         generated: Optional[date] = None) -> Path:
+                         generated: Optional[date] = None,
+                         warnings: Optional[list[str]] = None) -> Path:
     wb = Workbook()
     _set_default_font(wb, _font())
-    _write_comps_sheet(wb.active, target, peers, market_as_of, generated or date.today())
+    _write_comps_sheet(wb.active, target, peers, market_as_of, generated or date.today(), warnings)
     _write_sources_sheet(wb.create_sheet(), [target, *peers], source_rows)
     _write_tagmap_sheet(wb.create_sheet())
     path = Path(path)

@@ -29,13 +29,15 @@ def fetch_market_data(ticker: str, cache: Optional[Cache] = None) -> dict:
     cache = cache or Cache()
     key = f"yfinance:{ticker.upper()}"
     cached = cache.get(key, config.MARKET_TTL)
+    if cached is not None and "name" not in cached:
+        cached = None          # entry written by an older dealkit without the company name: refetch
     if cached is not None:
         return cached
 
     import yfinance as yf  # imported lazily: slow import, and tests never need it
 
     tk = yf.Ticker(ticker)
-    price = shares = currency = None
+    price = shares = currency = name = None
     try:
         fi = tk.fast_info
         price = _fast_info_value(fi, "lastPrice", "last_price", "regularMarketPrice")
@@ -43,18 +45,19 @@ def fetch_market_data(ticker: str, cache: Optional[Cache] = None) -> dict:
         currency = _fast_info_value(fi, "currency")
     except Exception:  # yfinance raises assorted things on bad tickers / rate limits
         pass
-    if price is None or shares is None:
-        try:
-            info = tk.info or {}
-            price = price or info.get("currentPrice") or info.get("regularMarketPrice")
-            shares = shares or info.get("sharesOutstanding") or info.get("impliedSharesOutstanding")
-            currency = currency or info.get("currency")
-        except Exception:
-            pass
+    try:  # the company's display name lives in the slower quote summary
+        info = tk.info or {}
+        name = info.get("longName") or info.get("shortName")
+        price = price or info.get("currentPrice") or info.get("regularMarketPrice")
+        shares = shares or info.get("sharesOutstanding") or info.get("impliedSharesOutstanding")
+        currency = currency or info.get("currency")
+    except Exception:
+        pass
 
     data = {
         "price": float(price) if price is not None else None,
         "shares": float(shares) if shares is not None else None,
+        "name": name,
         "currency": currency or "USD",
         "as_of": datetime.now(timezone.utc).isoformat(timespec="minutes"),
         "source": "Yahoo Finance via yfinance",
@@ -72,9 +75,15 @@ def market_figures(ticker: str, data: dict) -> tuple[Figure, Figure]:
                    tag="fast_info.lastPrice",
                    status="ok" if data["price"] is not None else "missing",
                    note="" if data["price"] is not None else "no quote returned", **common)
-    shares = Figure("shares_outstanding", "Shares outstanding", data["shares"], "shares",
+    shares = Figure("shares_outstanding", "Shares outstanding (basic)", data["shares"], "shares",
                     tag="fast_info.shares",
                     status="ok" if data["shares"] is not None else "missing",
-                    note="basic shares outstanding (not diluted)" if data["shares"] is not None
-                    else "no share count returned", **common)
+                    note="" if data["shares"] is not None else "no share count returned", **common)
     return price, shares
+
+
+def display_name(yahoo_name: Optional[str], edgar_title: str) -> str:
+    """Yahoo's mixed-case company name when available; EDGAR's ticker-file
+    title (often ALL CAPS, e.g. 'AMAZON COM INC') otherwise."""
+    name = (yahoo_name or "").strip()
+    return name or edgar_title
