@@ -12,3 +12,5 @@ dealkit_cache/
 *.xlsx
 !docs/*.xlsx
 .DS_Store
+# Office lock files
+~$*

@@ -29,8 +29,7 @@ Wrote comps_MSFT_20261213.xlsx  (sheets: Comps, Sources, Tag Map)
 
 *(Run on 2026-12-13. Numbers will differ when you run it: filings and prices move.)*
 
-![Comps sheet screenshot](docs/screenshot.png)
-<!-- TODO: replace docs/screenshot.png with a real screenshot of the Comps sheet -->
+![The Comps sheet in Excel: target row highlighted, blue inputs, black formulas, peer statistics](docs/screenshot.png)
 
 ## Why this exists
 
