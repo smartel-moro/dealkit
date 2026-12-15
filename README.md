@@ -1,5 +1,7 @@
 # dealkit
 
+[![tests](https://github.com/smartel-moro/dealkit/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/smartel-moro/dealkit/actions/workflows/tests.yml)
+
 Open-source M&A tooling in Python. **Phase 1: a trading comps engine.
 Phase 3: a DCF on the same engine.**
 
@@ -378,6 +380,7 @@ and editable, which is what the DCF is for.
 
 ```
 dealkit/
+├── .github/workflows/tests.yml   # CI: the suite on Python 3.10 and 3.13, plus a LibreOffice run on 3.12
 ├── pyproject.toml
 ├── src/dealkit/
 │   ├── cli.py          # typer app: comps, dcf, recalc, tags, clear-cache
@@ -403,6 +406,11 @@ dealkit/
 ```bash
 uv run pytest
 ```
+
+The same suite runs in GitHub Actions on every push and pull request
+([workflow](.github/workflows/tests.yml)): once each on Python 3.10 and 3.13,
+and once more on Python 3.12 with LibreOffice installed, so the tests that
+recalculate the generated workbooks run there instead of being skipped.
 
 The suite covers the multiple calculations (`NM` / `None` propagation,
 summary stats), the LTM bridge on synthetic facts (June and 52/53-week

@@ -1,0 +1,51 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: pytest, Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest -q
+
+  recalc:
+    # Same suite on the Python used for development, with LibreOffice installed so the
+    # tests that recalculate the generated workbooks run instead of being skipped.
+    name: pytest + LibreOffice recalc, Python 3.12
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install LibreOffice Calc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-calc
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Run the suite, LibreOffice tests included
+        shell: bash
+        run: |
+          uv run pytest -q -rs | tee pytest.log
+          if grep -q "LibreOffice not installed" pytest.log; then
+            echo "::error::the LibreOffice tests were skipped: soffice was not found on the runner"
+            exit 1
+          fi
