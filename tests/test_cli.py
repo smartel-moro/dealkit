@@ -110,7 +110,7 @@ def test_dcf_command_writes_the_workbook_and_prints_the_summary(monkeypatch, tmp
     assert res.exit_code == 0, res.output
     assert captured["ticker"] == "tgt" and captured["path"] == out
     assert captured["user_agent"] == "dealkit-tests/0 (tests@example.com)"
-    for text in ("WACC", "Perpetuity growth", "Exit multiple", "Implied price", "Upside", "Wrote",
+    for text in ("WACC", "Drivers", "Perpetuity growth", "Exit multiple", "Implied", "Upside", "TV/EV", "Wrote",
                  "Recalculated 3/3", "Assumptions, WACC, DCF, Sources, Tag Map"):
         assert text in res.output, text
     quiet = runner.invoke(cli.app, ["dcf", "TGT", "--out", str(out), "--no-recalc"], env={"COLUMNS": "200"})

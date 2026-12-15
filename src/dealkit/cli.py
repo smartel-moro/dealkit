@@ -153,27 +153,26 @@ def _print_dcf_summary(res) -> None:
     c = compute(res)
     i, a, w, v = res.inputs, res.assumptions, res.wacc_inputs, c.valuation
     end = res.company.ltm_period_end
-    console.print(f"[bold]DCF: {res.company.name} ({res.company.ticker})[/bold]  LTM {end:%b-%y}" if end else
-                  f"[bold]DCF: {res.company.name} ({res.company.ticker})[/bold]")
+    price = "n/a" if i.price is None else f"${i.price:,.2f}"
+    console.print(f"[bold]DCF: {res.company.name} ({res.company.ticker})[/bold]  "
+                  f"LTM {end:%b-%y}, price {price}" if end else
+                  f"[bold]DCF: {res.company.name} ({res.company.ticker})[/bold]  price {price}")
     console.print(
-        f"  WACC {_fmt_pct(c.wacc.wacc)} = {_fmt_pct(c.wacc.equity_weight)} x cost of equity {_fmt_pct(c.wacc.cost_of_equity)}"
-        f" (rf {_fmt_pct(w.risk_free)} + beta {w.beta:.2f} x ERP {_fmt_pct(w.erp)})"
-        f" + {_fmt_pct(c.wacc.debt_weight)} x after-tax cost of debt {_fmt_pct(c.wacc.after_tax_cost_of_debt)}"
-        f" (pre-tax {_fmt_pct(w.pretax_cost_of_debt)})")
+        f"  WACC {_fmt_pct(c.wacc.wacc)}: cost of equity {_fmt_pct(c.wacc.cost_of_equity)} "
+        f"(rf {_fmt_pct(w.risk_free)} + {w.beta:.2f} x ERP {_fmt_pct(w.erp)}), after-tax cost of debt "
+        f"{_fmt_pct(c.wacc.after_tax_cost_of_debt)}, E {_fmt_pct(c.wacc.equity_weight)} / D {_fmt_pct(c.wacc.debt_weight)}")
     console.print(
-        f"  Drivers: revenue growth {_fmt_pct(a.growth[0])} fading to {_fmt_pct(a.growth[-1])}, EBIT margin "
+        f"  Drivers: growth {_fmt_pct(a.growth[0])} -> {_fmt_pct(a.growth[-1])}, EBIT margin "
         f"{_fmt_pct(a.ebit_margin[0])}, tax {_fmt_pct(a.tax_rate[0])}, D&A {_fmt_pct(a.da_pct[0])}, capex "
-        f"{_fmt_pct(a.capex_pct[0])}, NWC {_fmt_pct(a.nwc_pct[0])} of revenue; terminal growth "
-        f"{_fmt_pct(a.terminal_growth)}, exit {_fmt_x(a.exit_multiple)} EV/EBITDA")
+        f"{_fmt_pct(a.capex_pct[0])}, NWC {_fmt_pct(a.nwc_pct[0])} of revenue")
     m = 1e6
     ltm = None if c.ltm_ufcf is None else c.ltm_ufcf / m
-    console.print(f"  LTM unlevered FCF {_fmt_m(ltm)}; year-5 UFCF {_fmt_m(c.years[-1].ufcf / m)}; "
-                  f"sum of PV (years 1-5) {_fmt_m(v.pv_ufcf / m)}")
+    console.print(f"  Terminal: growth {_fmt_pct(a.terminal_growth)}, exit {_fmt_x(a.exit_multiple)} EV/EBITDA. "
+                  f"UFCF: LTM {_fmt_m(ltm)}, year 5 {_fmt_m(c.years[-1].ufcf / m)}, PV years 1-5 {_fmt_m(v.pv_ufcf / m)}")
 
     table = Table(header_style="bold", box=box.SIMPLE_HEAD, padding=(0, 1))
-    for col, justify in [("Method", "left"), ("Terminal value", "right"), ("PV of TV", "right"), ("EV", "right"),
-                         ("Equity value", "right"), ("Implied price", "right"), ("Current", "right"),
-                         ("Upside", "right"), ("TV % of EV", "right")]:
+    for col, justify in [("Method", "left"), ("TV", "right"), ("PV of TV", "right"), ("EV", "right"),
+                         ("Equity", "right"), ("Implied", "right"), ("Upside", "right"), ("TV/EV", "right")]:
         table.add_column(col, justify=justify, no_wrap=True)
     for label, r in ((f"Perpetuity growth ({_fmt_pct(a.terminal_growth)})", v.gordon),
                      (f"Exit multiple ({_fmt_x(a.exit_multiple)})", v.exit)):
@@ -183,7 +182,6 @@ def _print_dcf_summary(res) -> None:
             _fmt_m(None if r.enterprise_value is None else r.enterprise_value / m),
             _fmt_m(None if r.equity_value is None else r.equity_value / m),
             "n/a" if r.implied_price is None else f"${r.implied_price:,.2f}",
-            "n/a" if i.price is None else f"${i.price:,.2f}",
             _fmt_pct(r.upside), _fmt_pct(r.terminal_share),
             style="bold" if r is v.gordon else "",
         )

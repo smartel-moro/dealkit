@@ -251,18 +251,20 @@ dealkit dcf MSFT
 ```
 
 ```
-DCF: Microsoft Corporation (MSFT)  LTM Sep-26
-  WACC 10.1% = 98.9% x cost of equity 10.1% (rf 4.9% + beta 1.06 x ERP 5.0%) + 1.1% x after-tax cost of debt 6.6% (pre-tax 8.2%)
-  Drivers: revenue growth 17.9% fading to 2.5%, EBIT margin 47.1%, tax 19.7%, D&A 12.3%, capex 39.2%, NWC -7.5% of revenue; terminal growth 2.5%, exit 15.4x EV/EBITDA
-  LTM unlevered FCF $23.5B; year-5 UFCF $61.9B; sum of PV (years 1-5) $214.6B
+DCF: Microsoft Corporation (MSFT)  LTM Sep-26, price $428.19
+  WACC 10.1%: cost of equity 10.1% (rf 4.9% + 1.06 x ERP 5.0%), after-tax cost of debt 6.6%, E 98.9% / D 1.1%
+  Drivers: growth 17.9% -> 2.5%, EBIT margin 47.1%, tax 19.7%, D&A 12.3%, capex 39.2%, NWC -7.5% of revenue
+  Terminal: growth 2.5%, exit 15.4x EV/EBITDA. UFCF: LTM $23.5B, year 5 $61.9B, PV years 1-5 $214.6B
 
-  Method                     Terminal value    PV of TV          EV   Equity value   Implied price   Current   Upside   TV % of EV
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  Perpetuity growth (2.5%)          $833.7B     $515.2B     $729.8B        $758.8B         $101.91   $428.19   -76.2%        70.6%
-  Exit multiple (15.4x)           $5,104.8B   $3,154.7B   $3,369.3B      $3,398.3B         $456.38   $428.19     6.6%        93.6%
+  Method                            TV    PV of TV          EV      Equity   Implied   Upside   TV/EV
+ ─────────────────────────────────────────────────────────────────────────────────────────────────────
+  Perpetuity growth (2.5%)     $833.7B     $515.2B     $729.8B     $758.8B   $101.91   -76.2%   70.6%
+  Exit multiple (15.4x)      $5,104.8B   $3,154.7B   $3,369.3B   $3,398.3B   $456.38     6.6%   93.6%
 
   ! D&A: no combined D&A tag; built as depreciation + amortization of intangibles
-  ! capex: LTM capex is 3.2x D&A (39.2% of revenue). Held flat it is deducted in every projected year and the perpetuity-growth value capitalises it forever, so that method is very sensitive to this row; the exit multiple embeds the market's own view of when it normalises
+  ! capex: LTM capex is 3.2x D&A (39.2% of revenue). Held flat it is deducted in every projected year and the
+perpetuity-growth value capitalises it forever, so that method is very sensitive to this row; the exit
+multiple embeds the market's own view of when it normalises
 
 Wrote dcf_MSFT_20261214.xlsx  (sheets: Assumptions, WACC, DCF, Sources, Tag Map)
 Recalculated 209/209 formulas with LibreOffice
