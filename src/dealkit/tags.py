@@ -114,6 +114,11 @@ SHARES_BASIC_WA = TagSpec(
     "shares_basic_wa", "Basic weighted-average shares", "shares", "flow",
     ("WeightedAverageNumberOfSharesOutstandingBasic",),
 )
+CAPEX = TagSpec(
+    "capex", "Capital expenditures", "USD", "flow",
+    ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"),
+    note="Cash-flow statement outflow, reported as a positive number; subtracted in unlevered free cash flow.",
+)
 
 # --- balance sheet (instants, latest) ---------------------------------------
 
@@ -138,6 +143,16 @@ SHORT_TERM_INVESTMENTS = TagSpec(
         "DebtSecuritiesAvailableForSaleCurrent",
     ),
     equivalent=4,
+)
+
+ASSETS_CURRENT = TagSpec(
+    "assets_current", "Total current assets", "USD", "instant",
+    ("AssetsCurrent",),
+    note="Net working capital = (current assets - cash & ST investments) - (current liabilities - current debt).",
+)
+LIABILITIES_CURRENT = TagSpec(
+    "liabilities_current", "Total current liabilities", "USD", "instant",
+    ("LiabilitiesCurrent",),
 )
 
 DEBT_NONCURRENT = TagSpec(
@@ -189,10 +204,10 @@ DEBT_CURRENT_CATCHALL = TagSpec(
 FLOW_SPECS: tuple[TagSpec, ...] = (
     REVENUE, OPERATING_INCOME, DEPRECIATION_AMORTIZATION, DEPRECIATION_ONLY,
     AMORTIZATION_ONLY, NET_INCOME, EPS_DILUTED, PRETAX_INCOME, INCOME_TAX, INTEREST_EXPENSE,
-    SHARES_DILUTED_WA, SHARES_BASIC_WA,
+    SHARES_DILUTED_WA, SHARES_BASIC_WA, CAPEX,
 )
 INSTANT_SPECS: tuple[TagSpec, ...] = (
-    CASH_TOTAL, CASH_ONLY, SHORT_TERM_INVESTMENTS,
+    CASH_TOTAL, CASH_ONLY, SHORT_TERM_INVESTMENTS, ASSETS_CURRENT, LIABILITIES_CURRENT,
     DEBT_NONCURRENT, DEBT_CURRENT, DEBT_SHORT_TERM, DEBT_ALL_IN, DEBT_TOTAL_INCL_CURRENT,
     DEBT_CURRENT_CATCHALL,
 )

@@ -414,14 +414,15 @@ def resolve_da(facts: FactsByTag, as_of: Optional[date] = None) -> tuple[Figure,
     return fig, [dep]
 
 
-def resolve_total_debt(facts: FactsByTag) -> tuple[Figure, list[Figure]]:
+def resolve_total_debt(facts: FactsByTag, at: Optional[date] = None) -> tuple[Figure, list[Figure]]:
     """Total debt = non-current LTD + current portion + short-term borrowings.
 
     Falls back to a total-LTD tag (which already includes the current
     portion) plus short-term borrowings. Returns the figure and the component
-    figures for the Sources tab.
+    figures for the Sources tab. ``at`` pins the balance-sheet date (the DCF
+    needs the prior year-end too, for average debt); default is the latest.
     """
-    noncurrent = resolve_instant(T.DEBT_NONCURRENT, facts)
+    noncurrent = resolve_instant(T.DEBT_NONCURRENT, facts, at=at)
     if noncurrent.value is not None:
         at = noncurrent.period_end
         parts = [noncurrent]
@@ -435,14 +436,14 @@ def resolve_total_debt(facts: FactsByTag) -> tuple[Figure, list[Figure]]:
                 parts.append(catch)
         return _sum_parts("total_debt", "Total debt", parts, "ok", ""), parts
 
-    all_in = resolve_instant(T.DEBT_ALL_IN, facts)
+    all_in = resolve_instant(T.DEBT_ALL_IN, facts, at=at)
     if all_in.value is not None:
         fig = Figure(**{**all_in.__dict__, "metric": "total_debt", "label": "Total debt",
                         "status": "fallback",
                         "note": "no non-current/current split reported; combined long- and short-term debt tag used"})
         return fig, [all_in]
 
-    total = resolve_instant(T.DEBT_TOTAL_INCL_CURRENT, facts)
+    total = resolve_instant(T.DEBT_TOTAL_INCL_CURRENT, facts, at=at)
     if total.value is not None:
         parts = [total]
         st = resolve_instant(T.DEBT_SHORT_TERM, facts, at=total.period_end)
@@ -456,10 +457,10 @@ def resolve_total_debt(facts: FactsByTag) -> tuple[Figure, list[Figure]]:
                   note=f"no debt tags found (company may carry no debt): {', '.join(tried)}"), []
 
 
-def resolve_cash(facts: FactsByTag) -> tuple[Figure, list[Figure]]:
+def resolve_cash(facts: FactsByTag, at: Optional[date] = None) -> tuple[Figure, list[Figure]]:
     """Cash & short-term investments: reported total if available, else cash + STI."""
-    total = resolve_instant(T.CASH_TOTAL, facts)
-    cash = resolve_instant(T.CASH_ONLY, facts)
+    total = resolve_instant(T.CASH_TOTAL, facts, at=at)
+    cash = resolve_instant(T.CASH_ONLY, facts, at=at)
     if total.value is not None and (cash.value is None or total.period_end >= cash.period_end):
         fig = Figure(**{**total.__dict__, "metric": "cash", "label": "Cash & ST investments"})
         return fig, [total]
@@ -472,6 +473,59 @@ def resolve_cash(facts: FactsByTag) -> tuple[Figure, list[Figure]]:
         return _sum_parts("cash", "Cash & ST investments", [cash, sti], "ok", ""), [cash, sti]
     return _sum_parts("cash", "Cash & ST investments", [cash], "fallback",
                       "no short-term investments tag found; cash & equivalents only"), [cash]
+
+
+def resolve_nwc(facts: FactsByTag, at: Optional[date] = None) -> tuple[Figure, list[Figure]]:
+    """Net working capital excluding cash and debt, at one balance-sheet date::
+
+        NWC = (current assets - cash & ST investments) - (current liabilities - current debt)
+
+    Current debt is the current portion of long-term debt plus short-term
+    borrowings (catch-all ``DebtCurrent`` if no split exists); a filer with no
+    current-debt tag is taken to have none. Default date: the latest balance
+    sheet. The DCF calls this twice, a year apart, for the change in NWC.
+    """
+    label = "Net working capital (ex cash & debt)"
+    ca = resolve_instant(T.ASSETS_CURRENT, facts, at=at)
+    if ca.value is None:
+        where = f" within {DATE_TOL_DAYS} days of {at}" if at else ""
+        return Figure("nwc", label, None, "USD", status="missing",
+                      note=f"no current assets{where}; no data for tags: {', '.join(T.ASSETS_CURRENT.candidates)}"), []
+    at = ca.period_end
+    cl = resolve_instant(T.LIABILITIES_CURRENT, facts, at=at)
+    if cl.value is None:
+        return Figure("nwc", label, None, "USD", status="missing",
+                      note=f"no current liabilities as of {at}; no data for tags: "
+                           f"{', '.join(T.LIABILITIES_CURRENT.candidates)}"), []
+    cash, cash_parts = resolve_cash(facts, at=at)
+    if cash.value is None:
+        return Figure("nwc", label, None, "USD", status="missing",
+                      note=f"no cash & ST investments as of {at}: {cash.note}"), []
+    debt_parts = [f for f in (resolve_instant(spec, facts, at=at) for spec in (T.DEBT_CURRENT, T.DEBT_SHORT_TERM))
+                  if f.value is not None]
+    if not debt_parts:
+        catch = resolve_instant(T.DEBT_CURRENT_CATCHALL, facts, at=at)
+        if catch.value is not None:
+            debt_parts = [catch]
+    debt_cur = sum(f.value for f in debt_parts)
+    parts = [ca, cl, *cash_parts, *debt_parts]
+    fallback = cash.status == "fallback" or any(p.status == "fallback" for p in parts)
+    notes = []
+    if cash.status == "fallback":
+        notes.append(f"cash: {cash.note}")
+    if any(p.status == "fallback" for p in (ca, cl, *debt_parts)):
+        notes.append("one or more components used a fallback tag")
+    fig = Figure(
+        metric="nwc", label=label, value=round((ca.value - cash.value) - (cl.value - debt_cur), 6), unit="USD",
+        tag=f"({ca.tag} - {cash.tag}) - ({cl.tag} - {' - '.join(p.tag for p in debt_parts) or '0'})",
+        period_end=at,
+        method=(f"({ca.tag} {ca.value:,.0f} - cash & ST investments {cash.value:,.0f}) - "
+                f"({cl.tag} {cl.value:,.0f} - current debt {debt_cur:,.0f}) as of {at}"),
+        forms=sorted({f for p in parts for f in p.forms}), filed=sorted({d for p in parts for d in p.filed}),
+        accns=sorted({a for p in parts for a in p.accns}),
+        status="fallback" if fallback else "ok", note="; ".join(notes),
+    )
+    return fig, parts
 
 
 # --- dilution and earnings quality -----------------------------------------------------------

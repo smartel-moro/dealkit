@@ -6,7 +6,7 @@ from typing import Callable, Optional
 
 from .cache import Cache
 from .edgar import EdgarClient, TickerNotFound, normalize_ticker
-from .financials import UnsupportedFiler, assemble_figures, describe_filer, parse_companyfacts
+from .financials import FactsByTag, UnsupportedFiler, assemble_figures, describe_filer, parse_companyfacts
 from .market import display_name, fetch_market_data, market_figures
 from .models import CompanyData, Figure
 from . import multiples
@@ -47,7 +47,14 @@ def diluted_shares_figure(basic: Figure, dilution: Figure) -> Figure:
     )
 
 
-def build_company(ticker: str, edgar: EdgarClient, cache: Cache) -> tuple[CompanyData, list[Figure]]:
+ExtraFigures = Callable[[FactsByTag, dict[str, Figure]], tuple[dict[str, Figure], list[Figure]]]
+
+
+def build_company(ticker: str, edgar: EdgarClient, cache: Cache,
+                  extra_figures: Optional[ExtraFigures] = None) -> tuple[CompanyData, list[Figure]]:
+    """EDGAR facts -> LTM figures, plus the Yahoo quote. ``extra_figures`` lets the
+    DCF add the figures comps do not need (capex, working capital, prior-year debt)
+    from the same parsed facts; it returns (figures, source rows) like ``assemble_figures``."""
     cik, edgar_title = edgar.lookup(ticker)
     payload = edgar.company_facts(cik)
     facts = parse_companyfacts(payload)
@@ -56,13 +63,17 @@ def build_company(ticker: str, edgar: EdgarClient, cache: Cache) -> tuple[Compan
             f"no us-gaap facts in 10-K/10-Q filings ({describe_filer(payload)}); "
             "IFRS filers on Form 20-F/40-F are not supported yet")
     figures, sources = assemble_figures(facts)
+    if extra_figures is not None:
+        more, more_sources = extra_figures(facts, figures)
+        figures.update(more)
+        sources = [*sources, *more_sources]
     market = fetch_market_data(normalize_ticker(ticker), cache)
     price, basic = market_figures(ticker, market)
     diluted = diluted_shares_figure(basic, figures["dilution_factor"])
     company = CompanyData(
         ticker=normalize_ticker(ticker), name=display_name(market.get("name"), edgar_title), cik=cik,
         price=price, shares_outstanding=basic, shares_diluted=diluted, figures=figures,
-        currency=market.get("currency", "USD"),
+        currency=market.get("currency", "USD"), market_data=market,
     )
     company._market_as_of = market.get("as_of")  # type: ignore[attr-defined]
     return company, [diluted, *sources]

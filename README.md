@@ -1,13 +1,17 @@
 # dealkit
 
-Open-source M&A tooling in Python. **Phase 1: a trading comps engine.**
+Open-source M&A tooling in Python. **Phase 1: a trading comps engine.
+Phase 3: a DCF on the same engine.**
 
 Give it a target ticker and a list of peers. It pulls real financials from
 SEC EDGAR's free XBRL API, builds last-twelve-months (LTM) figures, takes the
 share price and share count from Yahoo Finance, computes the standard
 valuation multiples, and exports a banker-style Excel comps sheet in which
 every derived number is a live formula and every input is traced back to the
-filing it came from.
+filing it came from. Give it one ticker and `dealkit dcf` builds a five-year
+DCF the same way: Assumptions, WACC and DCF sheets, every assumption a blue
+input cell with its basis written beside it, terminal value both ways, two
+sensitivity grids built formula by formula ([details](#dcf)).
 
 ```bash
 dealkit comps MSFT --peers GOOGL AMZN ORCL SAP CRM
@@ -86,7 +90,7 @@ run without one, so set it once (and add the line to `~/.zshrc` to keep it):
 export DEALKIT_USER_AGENT="dealkit/0.1 (you@example.com)"
 ```
 
-Without it, `dealkit comps` stops immediately and prints these instructions.
+Without it, `dealkit comps` and `dealkit dcf` stop immediately and print these instructions.
 You can also pass `--user-agent "..."` on a single run.
 
 Optional: [LibreOffice](https://www.libreoffice.org/) (`brew install --cask
@@ -102,12 +106,13 @@ Then:
 ```bash
 uv run dealkit comps MSFT --peers GOOGL AMZN ORCL SAP CRM        # writes comps_MSFT_<date>.xlsx
 uv run dealkit comps NKE --peers ADDYY,LULU,DECK --out nike.xlsx # commas work too
+uv run dealkit dcf MSFT                                          # writes dcf_MSFT_<date>.xlsx (see DCF below)
 uv run dealkit recalc nike.xlsx                                  # store computed values in any workbook
 uv run dealkit tags                                              # show the XBRL tag map
 uv run dealkit clear-cache
 ```
 
-Options for `comps`: `--out/-o PATH`, `--no-cache`, `--no-recalc`, `--user-agent`.
+Options for `comps` and `dcf`: `--out/-o PATH`, `--no-cache`, `--no-recalc`, `--user-agent`.
 
 API responses are cached in `~/.cache/dealkit` (override with
 `DEALKIT_CACHE_DIR`): company facts for 24 h, the ticker list for 7 days,
@@ -193,6 +198,8 @@ is silent; anything after them is reported as a `fallback`. Full list:
 | Short-term borrowings | `ShortTermBorrowings` · `CommercialPaper` (catch-all `DebtCurrent` only if no split exists) |
 | Debt, all-in total (fallback) | `DebtLongtermAndShorttermCombinedAmount` (nothing added to it) |
 | Debt, total incl. current (fallback) | `LongTermDebt` · `LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities` · `DebtAndCapitalLeaseObligations` · `DebtInstrumentCarryingAmount`, plus short-term borrowings |
+| Capex (DCF) | `PaymentsToAcquirePropertyPlantAndEquipment` · `PaymentsToAcquireProductiveAssets` |
+| Current assets / liabilities (DCF working capital) | `AssetsCurrent` · `LiabilitiesCurrent` |
 
 Only us-gaap facts from 10-K / 10-Q family filings are used; 8-K earnings
 releases are ignored. A foreign private issuer filing IFRS on Form 20-F / 40-F
@@ -231,17 +238,153 @@ cash + investments, depreciation + amortization) get their own rows.
 
 **Tag Map** sheet. The table above, embedded in the workbook.
 
+## DCF
+
+Phase 3. One ticker in, a five-year DCF workbook out, built on the same LTM
+engine and under the same rules: every assumption is a blue input cell with
+its basis written next to it, everything downstream is a live formula, every
+figure pulled from EDGAR or Yahoo has a row in `Sources`, and whatever is
+missing is flagged, never faked.
+
+```bash
+dealkit dcf MSFT
+```
+
+```
+DCF: Microsoft Corporation (MSFT)  LTM Sep-26
+  WACC 10.1% = 98.9% x cost of equity 10.1% (rf 4.9% + beta 1.06 x ERP 5.0%) + 1.1% x after-tax cost of debt 6.6% (pre-tax 8.2%)
+  Drivers: revenue growth 17.9% fading to 2.5%, EBIT margin 47.1%, tax 19.7%, D&A 12.3%, capex 39.2%, NWC -7.5% of revenue; terminal growth 2.5%, exit 15.4x EV/EBITDA
+  LTM unlevered FCF $23.5B; year-5 UFCF $61.9B; sum of PV (years 1-5) $214.6B
+
+  Method                     Terminal value    PV of TV          EV   Equity value   Implied price   Current   Upside   TV % of EV
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Perpetuity growth (2.5%)          $833.7B     $515.2B     $729.8B        $758.8B         $101.91   $428.19   -76.2%        70.6%
+  Exit multiple (15.4x)           $5,104.8B   $3,154.7B   $3,369.3B      $3,398.3B         $456.38   $428.19     6.6%        93.6%
+
+  ! D&A: no combined D&A tag; built as depreciation + amortization of intangibles
+  ! capex: LTM capex is 3.2x D&A (39.2% of revenue). Held flat it is deducted in every projected year and the perpetuity-growth value capitalises it forever, so that method is very sensitive to this row; the exit multiple embeds the market's own view of when it normalises
+
+Wrote dcf_MSFT_20261214.xlsx  (sheets: Assumptions, WACC, DCF, Sources, Tag Map)
+Recalculated 209/209 formulas with LibreOffice
+```
+
+*(Run on 2026-12-14; the workbook is in [docs/example_dcf_MSFT.xlsx](docs/example_dcf_MSFT.xlsx).
+The two methods disagree on purpose: see [reading the MSFT result](#reading-the-msft-result).)*
+
+### What it pulls
+
+On top of the comps figures (revenue and prior-year revenue, EBIT, D&A,
+pre-tax income, income tax, interest expense, total debt, cash & short-term
+investments, price, diluted shares), `dcf` resolves:
+
+| Figure | Source | Method |
+|---|---|---|
+| Capex | EDGAR `PaymentsToAcquirePropertyPlantAndEquipment` (fallback `PaymentsToAcquireProductiveAssets`) | LTM, anchored to the revenue window like every other flow |
+| Net working capital, latest and prior year | EDGAR `AssetsCurrent`, `LiabilitiesCurrent`, the cash composite, the current-debt tags | (current assets − cash & ST investments) − (current liabilities − current portion of debt − short-term borrowings), at the latest balance sheet and at the one a year earlier |
+| Total debt, prior year | EDGAR, the comps debt composite at the prior-year balance sheet | average debt for the cost of debt |
+| Beta | Yahoo Finance `info['beta']` | levered, 5-year monthly returns vs the S&P 500; missing → 1.0, flagged |
+| Risk-free rate | Yahoo Finance `^TNX` (CBOE 10-Year Treasury Note Yield index) | quote ÷ 100; missing → 4.0% placeholder, flagged |
+
+LTM unlevered free cash flow = EBIT × (1 − tax rate) + D&A − capex − increase
+in net working capital. It sits in the DCF sheet's first column as the actual
+the projections grow out of.
+
+### The workbook
+
+**Assumptions.** Three blocks. *LTM base*: the inputs above as blue cells in
+$ millions, each with a one-line source (tag, period, any fallback note; the
+full method and accession are in `Sources`). *LTM derived*: formulas on those
+inputs (growth, EBIT margin, effective tax rate, D&A / capex / NWC as % of
+revenue, change in NWC, LTM UFCF, market cap, EV, EV/EBITDA). *Projection
+drivers*: one row per driver with five blue year cells, the LTM reference
+next to them as a formula, and a sentence saying where the default came from:
+
+| Driver | Default | Basis stated in the sheet |
+|---|---|---|
+| Revenue growth | LTM growth in year 1, fading straight-line to the terminal rate by year 5 | a flat LTM rate for five years followed by a cliff is the classic DCF mistake |
+| EBIT margin, tax rate, D&A %, capex %, NWC % of revenue | LTM level, held flat | tax falls back to the 21% statutory rate (flagged) when the effective rate is outside 0–50%; capex above 2× D&A is flagged as an investment cycle |
+| Terminal growth | 2.5% | long-run nominal growth convention; must stay below WACC |
+| Exit EV/EBITDA | today's LTM EV/EBITDA at the quote | assumes the company trades on the same multiple in year 5 |
+| Sensitivity steps | WACC ± 0.5%, growth ± 0.25%, multiple ± 1.0x | input cells as well |
+
+Missing inputs (no capex tag, no current-assets tag, no prior-year balance
+sheet) become red `n/a` with a comment and a documented convention in the
+driver row (capex = D&A %, NWC = 0%), each listed as a `Flag:` line under the
+legend. Revenue or EBIT missing is fatal: `dcf` says so and writes nothing.
+
+**WACC.** Cost of equity by CAPM: risk-free + beta × equity risk premium,
+the ERP defaulting to 5.0% as a stated convention with Damodaran's implied
+US ERP named as the usual reference. Pre-tax cost of debt = LTM interest
+expense ÷ average of the latest and prior-year total debt, kept as a formula
+when the filings support it and written as a flagged input (risk-free +
+1.0%) when there is no interest expense, no debt or an implausible ratio.
+Tax rate linked to the year-1 assumption, weights from market capitalization
+and book debt, WACC as a formula. Green cells pull from `Assumptions`.
+
+**DCF.** An LTM column of actuals (linked in green) and five projection years:
+revenue, EBIT, taxes on EBIT, NOPAT, D&A, capex, NWC level and change, UFCF,
+memo EBITDA. Discount factors `1/(1+WACC)^year`, PV of each year, their sum.
+Then, side by side, the perpetuity-growth and exit-multiple columns: terminal
+value, its PV, enterprise value, less debt, plus cash, equity value, diluted
+shares, implied share price against the quote, upside, terminal value as a
+share of EV, and a cross-check row (the exit multiple the perpetuity TV
+implies; the perpetual growth the exit TV implies). Two 5 × 5 sensitivity
+grids follow, WACC × terminal growth and WACC × exit multiple. Each cell is a
+full re-computation, `(NPV(wacc, UFCF₁…₅) + TV ÷ (1+wacc)⁵ − debt + cash) ÷
+shares`, referencing its row and column header, so the grids work in
+LibreOffice and Google Sheets as well as Excel (data tables would not).
+
+**Sources** and **Tag Map** as in the comps workbook, plus rows for beta and
+`^TNX` that link to Yahoo.
+
+### Reading the MSFT result
+
+Both columns run on the same cash flows and differ by $350 a share because of
+one row. Microsoft's LTM capex is $136B, 39% of revenue and 3.2× D&A, in the
+middle of the AI build-out. Held flat, which is the default because it is the
+LTM figure (the run flags it), it is deducted in every projected year, so
+year-5 UFCF is $62B on $332B of EBITDA. The perpetuity method capitalises that
+reinvestment forever and its terminal value works out to 2.5× year-5 EBITDA;
+the exit method, at today's 15.4×, takes the market's view that capex
+normalises and backs out an implied perpetual growth of 8.8%. Fade capex to
+the D&A level (12% of revenue) by year 5 in the blue cells and the perpetuity
+value moves from $102 to $304. The rest of the gap is the discount rate: with
+a 4.9% ten-year yield and a 1.06 beta, a 10.1% WACC against 2.5% terminal
+growth values steady-state free cash flow at about 13×, while the market pays
+15.4× EBITDA; the WACC × growth grid shows how far rates would have to move.
+The sheet does not pick a side. It makes the assumption that matters visible
+and editable, which is what the DCF is for.
+
+### Known simplifications (DCF)
+
+- End-of-year discounting, no mid-year convention, no stub period: year 1
+  starts at the LTM period end, not at today's date.
+- Beta is Yahoo's published levered beta, not a bottom-up or re-levered peer
+  beta; the equity risk premium is a stated convention, not a market
+  estimate.
+- Cost of debt uses book debt and reported interest expense. For filers whose
+  interest expense includes finance-lease interest while finance leases are
+  not in the debt figure, the rate is overstated (Microsoft's 8.2% pre-tax;
+  its weight is 1%).
+- Capex is payments for PP&E only: finance-lease additions and capitalised
+  software are not included.
+- Drivers are held at their LTM level by default (growth fades). There is no
+  automatic terminal-year normalisation; type it into the year-5 cells.
+- Same EV bridge as comps: no preferred stock, minority interest or leases.
+
 ## Project structure
 
 ```
 dealkit/
 ├── pyproject.toml
 ├── src/dealkit/
-│   ├── cli.py          # typer app: comps, recalc, tags, clear-cache
+│   ├── cli.py          # typer app: comps, dcf, recalc, tags, clear-cache
 │   ├── comps.py        # pipeline: tickers -> CompanyData (+ CLI summary mirror)
+│   ├── dcf.py          # DCF math mirroring the sheet, LTM-driven defaults, the dcf pipeline
+│   ├── dcf_excel.py    # openpyxl writer: Assumptions / WACC / DCF (+ Sources, Tag Map)
 │   ├── edgar.py        # ticker->CIK, companyfacts, rate limiting, retries
-│   ├── market.py       # price, basic shares & company name via yfinance
-│   ├── financials.py   # LTM bridge, tag resolution, composites, dilution, adjusted EPS
+│   ├── market.py       # price, shares, beta & company name via yfinance; 10-year Treasury (^TNX)
+│   ├── financials.py   # LTM bridge, tag resolution, composites (debt, cash, D&A, NWC), dilution, adjusted EPS
 │   ├── tags.py         # metric -> us-gaap tags, in fallback order
 │   ├── multiples.py    # pure valuation math (mirrors the Excel formulas)
 │   ├── excel.py        # openpyxl writer: Comps / Sources / Tag Map
@@ -249,8 +392,8 @@ dealkit/
 │   ├── models.py       # Fact, Figure (with provenance), CompanyData
 │   ├── cache.py        # JSON file cache with TTL
 │   └── config.py       # User-Agent resolution (env var, required) and cache TTLs
-├── tests/              # 108 tests, no network needed
-└── docs/
+├── tests/              # 149 tests, no network needed
+└── docs/               # example workbooks (comps and DCF for MSFT), README screenshot
 ```
 
 ## Tests
@@ -268,8 +411,14 @@ cases), companyfacts parsing and the IFRS-filer skip, the workbook (formulas
 reference the right cells, colours, formats, flags, comments only on flagged
 cells, peer-only statistics, Sources rows, Arial default font), the value
 splice behind `recalc`, the User-Agent requirement and CLI argument parsing.
-Nothing in the tests touches the network; the one test that runs LibreOffice
-is skipped when it is not installed.
+For the DCF: capex, working-capital and prior-year debt resolution, the UFCF
+build, the projection, WACC arithmetic, both terminal values and their
+cross-checks, the sensitivity grids, the LTM-driven defaults and their flags,
+the pipeline on fake EDGAR and Yahoo payloads, and the workbook (every formula
+points at the right `Assumptions` / `WACC` cell, colours, the grids), ending
+with a LibreOffice recalculation that must come back with zero formula errors
+and match the Python mirror to the cent. Nothing in the tests touches the
+network; the tests that run LibreOffice are skipped when it is not installed.
 
 ## Known simplifications
 
@@ -295,7 +444,9 @@ is skipped when it is not installed.
 ## Roadmap
 
 - Phase 2: precedent transactions.
-- Phase 3: DCF with WACC build and sensitivity tables.
+- DCF: mid-year convention and stub period, bottom-up / re-levered beta from
+  the comps peer set, an explicit terminal-year normalisation (capex toward
+  D&A, reinvestment = g ÷ ROIC), scenario columns.
 - Treasury-stock-method dilution from the options / RSU tables, NCI and
   preferred in the EV bridge, forward multiples from consensus estimates,
   calendarization.

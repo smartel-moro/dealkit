@@ -39,6 +39,7 @@ from .models import CompanyData, Figure
 
 FONT = "Arial"
 BLUE, BLACK, RED, WHITE, GREY = "FF0000FF", "FF000000", "FFC00000", "FFFFFFFF", "FF595959"
+GREEN = "FF008000"   # formulas that pull from another sheet
 FILL_TARGET = PatternFill("solid", fgColor="FFFFF2CC")
 FILL_HEADER = PatternFill("solid", fgColor="FF1F3864")
 FILL_GROUP = PatternFill("solid", fgColor="FFD9E1F2")
@@ -308,7 +309,8 @@ def _write_sources_sheet(ws, companies: list[CompanyData],
         for fig in rows:
             link = None
             if fig.source.startswith("Yahoo"):
-                link = f"https://finance.yahoo.com/quote/{company.ticker}"
+                symbol = fig.tag if (fig.tag or "").startswith("^") else company.ticker   # ^TNX for the Treasury
+                link = f"https://finance.yahoo.com/quote/{symbol.replace('^', '%5E')}"
             elif company.cik and fig.accns:
                 link = EdgarClient.filing_index_url(company.cik, fig.accns[0])
             elif company.cik:
@@ -371,6 +373,12 @@ def _write_tagmap_sheet(ws) -> None:
          "one_offs = pretax_income - (operating_income - interest_expense); "
          "eps_diluted x (net_income - one_offs x (1 - income_tax / pretax_income)) / net_income; "
          "flagged 'check' when one_offs exceed 10% of pre-tax income", ""),
+        ("nwc", "Net working capital (ex cash & debt)", "Composite (DCF)",
+         "(assets_current - cash) - (liabilities_current - debt_current - debt_short_term); "
+         "catch-all DebtCurrent if no split; no current-debt tag = none", ""),
+        ("nwc_prior / total_debt_prior", "Prior-year NWC and total debt", "Derived (DCF)",
+         "the same composites at the balance sheet one year before the latest one "
+         "(change in NWC over the LTM window; average debt behind the cost of debt)", ""),
     ]
     for row in composites:
         for c, v in enumerate(row, start=1):

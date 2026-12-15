@@ -75,6 +75,7 @@ class CompanyData:
     figures: dict[str, Figure]            # metric key -> Figure
     currency: str = "USD"
     shares_diluted: Optional[Figure] = None  # basic x EDGAR dilution factor; falls back to basic
+    market_data: dict = field(default_factory=dict)   # raw Yahoo payload (price, shares, beta, as_of)
 
     @property
     def shares_for_market_cap(self) -> Figure:

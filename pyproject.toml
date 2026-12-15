@@ -1,7 +1,7 @@
 [project]
 name = "dealkit"
 version = "0.1.0"
-description = "Trading comps engine: pulls SEC EDGAR + market data and exports a banker-style Excel comps sheet with live formulas."
+description = "Trading comps and DCF: pulls SEC EDGAR + market data and exports banker-style Excel workbooks with live formulas."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
